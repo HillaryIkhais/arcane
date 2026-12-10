@@ -1,0 +1,23 @@
+{
+  "name": "flowers",
+  "grid": 96,
+  "cols": 10,
+  "bboxMin": [
+    -0.179321,
+    -0.003259,
+    -0.182988
+  ],
+  "bboxMax": [
+    0.179291,
+    0.383015,
+    0.200818
+  ],
+  "bboxSize": [
+    0.358612,
+    0.386274,
+    0.383806
+  ],
+  "png": "/Users/ikhaisoshuare/Downloads/HOBBY/TouchDesigner/assets/volumes/flowers.png",
+  "mean": 0.0589,
+  "peak": 1.0
+}

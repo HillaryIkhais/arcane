@@ -1,0 +1,258 @@
+{
+  "_comment": "ARCANE object calibration \u2014 sequence SWAN -> SNOOPY -> FLOWERS -> DRAGON -> SWAN. New assets are centred and normalized to max dimension 1; baseScale is chosen so each object reads at a comparable screen size inside the cube.",
+  "sequence": [
+    "swan",
+    "snoopy",
+    "flowers",
+    "dragon"
+  ],
+  "objects": {
+    "swan": {
+      "label": "WHITE SWAN",
+      "role": "first object, summons with the cube",
+      "baseScale": 0.66,
+      "positionOffset": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotationOffsetDeg": [
+        0.0,
+        -18.0,
+        0.0
+      ],
+      "attachmentPoint": "body_centre",
+      "boundingBoxNormalization": true,
+      "orientationCorrection": "model_up_is_plus_y",
+      "particleDensity": 1.1,
+      "particleSize": 0.008,
+      "particleProfile": {
+        "regions": [
+          "wings",
+          "body",
+          "neck",
+          "head"
+        ],
+        "colors": [
+          "#f7f3ea",
+          "#ffffff",
+          "#efe6d8",
+          "#e8dcc8"
+        ],
+        "spread": 0.2,
+        "speed": 0.6
+      },
+      "material": {
+        "baseColor": "#f7f3ea",
+        "roughness": 0.45,
+        "metalness": 0.0,
+        "sheen": 0.2,
+        "emissiveIntensity": 0.05
+      },
+      "autoRotateDegPerSec": 6.0,
+      "scaleRange": [
+        0.7,
+        1.35
+      ],
+      "normalisedTo": 0.5
+    },
+    "snoopy": {
+      "label": "SNOOPY",
+      "role": "second object",
+      "baseScale": 1.25,
+      "positionOffset": [
+        0.0,
+        -0.1268,
+        0.0
+      ],
+      "rotationOffsetDeg": [
+        0.0,
+        -20.0,
+        0.0
+      ],
+      "attachmentPoint": "torso_centre",
+      "boundingBoxNormalization": true,
+      "orientationCorrection": "model_up_is_plus_y",
+      "particleDensity": 1.1,
+      "particleSize": 0.007,
+      "particleProfile": {
+        "regions": [
+          "head",
+          "body",
+          "ears",
+          "limbs"
+        ],
+        "colors": [
+          "#ffffff",
+          "#f2f2f2",
+          "#111111",
+          "#d8d8d8",
+          "#e03a3a"
+        ],
+        "spread": 0.18,
+        "speed": 0.55
+      },
+      "material": {
+        "baseColor": "#ffffff",
+        "roughness": 0.5,
+        "metalness": 0.0,
+        "sheen": 0.15,
+        "emissiveIntensity": 0.03
+      },
+      "autoRotateDegPerSec": 8.0,
+      "scaleRange": [
+        0.7,
+        1.35
+      ],
+      "normalisedTo": 0.95
+    },
+    "flowers": {
+      "label": "FLOWER BOUQUET",
+      "role": "third object",
+      "baseScale": 1.45,
+      "positionOffset": [
+        0.0,
+        -0.2753,
+        0.0
+      ],
+      "rotationOffsetDeg": [
+        0.0,
+        -18.0,
+        0.0
+      ],
+      "attachmentPoint": "bouquet_centre",
+      "boundingBoxNormalization": true,
+      "orientationCorrection": "model_up_is_plus_y",
+      "particleDensity": 1.0,
+      "particleSize": 0.005,
+      "particleProfile": {
+        "regions": [
+          "petals",
+          "stamens",
+          "stems",
+          "leaves"
+        ],
+        "colors": [
+          "#f6b9cf",
+          "#ff8fb8",
+          "#8fbf6a",
+          "#5f9445",
+          "#f2d3e0"
+        ],
+        "spread": 0.16,
+        "speed": 0.5
+      },
+      "material": {
+        "baseColor": "#f6b9cf",
+        "roughness": 0.48,
+        "metalness": 0.0,
+        "sheen": 0.25,
+        "emissiveIntensity": 0.05
+      },
+      "autoRotateDegPerSec": 5.0,
+      "scaleRange": [
+        0.7,
+        1.35
+      ],
+      "normalisedTo": 1.1
+    },
+    "dragon": {
+      "label": "RED DRAGON",
+      "role": "fourth object, wraps back to swan",
+      "baseScale": 0.155,
+      "positionOffset": [
+        0.0,
+        -0.2799,
+        0.0
+      ],
+      "rotationOffsetDeg": [
+        0.0,
+        -20.0,
+        0.0
+      ],
+      "attachmentPoint": "torso_centre",
+      "boundingBoxNormalization": true,
+      "orientationCorrection": "model_forward_is_plus_z",
+      "particleDensity": 1.1,
+      "particleSize": 0.007,
+      "particleProfile": {
+        "regions": [
+          "wings",
+          "torso",
+          "head",
+          "tail",
+          "legs"
+        ],
+        "colors": [
+          "#c22133",
+          "#8e1224",
+          "#e8553f",
+          "#4a0d14",
+          "#f0a08a"
+        ],
+        "spread": 0.2,
+        "speed": 0.65
+      },
+      "material": {
+        "baseColor": "#c22133",
+        "roughness": 0.38,
+        "metalness": 0.12,
+        "sheen": 0.2,
+        "emissiveIntensity": 0.08
+      },
+      "autoRotateDegPerSec": 22.0,
+      "scaleRange": [
+        0.7,
+        1.35
+      ],
+      "normalisedTo": 0.12
+    }
+  },
+  "cube": {
+    "_comment": "Large thin white perspective wire cube with eight small corner nodes, as in the reference.",
+    "edgeLength": 0.9,
+    "lineWidthPx": 1.9,
+    "color": "#ffffff",
+    "opacity": 0.85,
+    "glow": 0.18,
+    "entryS": 0.2,
+    "exitS": 0.35,
+    "followLag": 0.06,
+    "rotationDeg": [
+      -5.0,
+      7.0,
+      0.0
+    ]
+  },
+  "anchor": {
+    "screenRangeX": [
+      -0.42,
+      0.42
+    ],
+    "screenRangeY": [
+      -0.3,
+      0.34
+    ],
+    "depthScaleRange": [
+      0.7,
+      1.35
+    ],
+    "followSmoothing": 0.18,
+    "orientationGainDeg": 18.0,
+    "handRelativeOffset": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "particles": {
+    "count": 42000,
+    "countIfPerfDrops": 16000,
+    "maxSpreadMultiplier": 1.6,
+    "dissolveS": 0.3,
+    "cloudLingerS": 0.1,
+    "materializeS": 0.35,
+    "overlapS": 0.12,
+    "bloom": 0.18
+  }
+}
