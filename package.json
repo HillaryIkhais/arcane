@@ -1,0 +1,28 @@
+{
+  "name": "arcane",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": [
+    "threejs",
+    "mediapipe",
+    "augmented-reality",
+    "hand-tracking"
+  ],
+  "author": "",
+  "license": "MIT",
+  "description": "ARCANE — real-time hand-tracked 3D augmented reality experience",
+  "dependencies": {
+    "@mediapipe/tasks-vision": "^0.10.35",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "vite": "^7.3.8"
+  },
+  "type": "module"
+}

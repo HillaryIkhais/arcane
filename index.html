@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#070b10" />
+    <meta
+      name="description"
+      content="ARCANE — A hand-tracked, cinematic 3D installation built with Three.js and MediaPipe."
+    />
+    <title>ARCANE</title>
+  </head>
+  <body>
+    <main id="app" aria-label="ARCANE interactive experience">
+      <div id="camera-stage" class="camera-stage">
+        <video id="webcam" class="camera-feed" autoplay playsinline muted aria-label="Live camera"></video>
+
+        <div id="camera-guide" class="camera-guide" hidden aria-label="Camera framing guide">
+          <span class="camera-guide__corner camera-guide__corner--tl" aria-hidden="true"></span>
+          <span class="camera-guide__corner camera-guide__corner--tr" aria-hidden="true"></span>
+          <span class="camera-guide__corner camera-guide__corner--bl" aria-hidden="true"></span>
+          <span class="camera-guide__corner camera-guide__corner--br" aria-hidden="true"></span>
+          <div class="camera-guide__subject" aria-hidden="true"></div>
+          <div class="camera-guide__prompt">
+            <span class="camera-guide__step">Activation</span>
+            <p>Viewer-left hand: index and thumb out, other fingers curled. Hold the L shape to begin — no button needed.</p>
+            <button id="calibrate-button" class="calibrate-button" type="button">Skip guide</button>
+          </div>
+        </div>
+      </div>
+
+      <canvas id="ar-canvas" class="ar-canvas" aria-label="Interactive 3D overlay"></canvas>
+
+      <div id="live-hud" class="live-hud" hidden>
+        <div class="live-mark" aria-live="polite">
+          <span class="live-mark__name">ARCANE</span>
+          <span id="tracking-dot" class="live-mark__dot" aria-hidden="true"></span>
+          <span id="object-label" class="live-mark__object">SWAN</span>
+        </div>
+        <button id="panel-toggle" class="panel-toggle" type="button" aria-label="Open ARCANE controls">
+          Controls
+        </button>
+        <div id="hint" class="hint" role="status" aria-live="polite"></div>
+      </div>
+
+      <section id="start-screen" class="start-screen" aria-labelledby="start-title">
+        <div class="entry-atmosphere" aria-hidden="true"></div>
+        <div class="entry-content">
+          <p class="entry-kicker">The Living Field</p>
+          <h1 id="start-title">ARCANE</h1>
+          <p class="entry-line">Four forms. One field. Your hands.</p>
+          <p class="entry-copy">
+            ARCANE uses your camera to see both hands. Nothing is uploaded — frames are processed
+            only in this browser. For the full composition, sit back far enough that your hands
+            stay in the lower half of the frame.
+          </p>
+          <div class="entry-actions">
+            <button id="start-button" class="primary-button" type="button">
+              <span>Enter Experience</span>
+              <span aria-hidden="true">→</span>
+            </button>
+            <button id="settings-button" class="text-button" type="button">Camera settings</button>
+          </div>
+          <button id="preview-button" class="preview-link" type="button">Preview without camera</button>
+          <p class="privacy-note">Camera frames stay in this browser. Nothing is uploaded.</p>
+        </div>
+      </section>
+
+      <aside id="control-panel" class="control-panel" hidden aria-label="ARCANE controls">
+        <div class="control-panel__header">
+          <div>
+            <span class="control-panel__eyebrow">ARCANE</span>
+            <h2>Controls</h2>
+          </div>
+          <button id="panel-close" class="icon-button" type="button" aria-label="Close controls">×</button>
+        </div>
+
+        <section class="control-section" aria-label="Camera settings">
+          <h3>Camera</h3>
+          <label class="field-label" for="camera-select">Device</label>
+          <div class="field-row">
+            <select id="camera-select" class="field-select">
+              <option value="">Default camera</option>
+            </select>
+            <button id="refresh-cameras" class="mini-button" type="button">Refresh</button>
+          </div>
+          <div class="field-row field-row--switch">
+            <span>Mirror display</span>
+            <button id="mirror-toggle" class="switch-button" type="button" role="switch" aria-checked="true">
+              On
+            </button>
+          </div>
+          <div class="field-row">
+            <button id="reset-camera" class="secondary-button" type="button">Reset camera</button>
+            <button id="fullscreen-button" class="secondary-button" type="button">Fullscreen</button>
+          </div>
+        </section>
+
+        <section class="control-section" aria-label="Gesture guide">
+          <h3>Gestures</h3>
+          <p><span class="gesture-key">◧</span> Viewer-left L shape activates and holds the space.</p>
+          <p><span class="gesture-key">✋</span> Viewer-right open palm dissolves the current form.</p>
+          <p><span class="gesture-key">✊</span> Viewer-right fist materializes the next form.</p>
+        </section>
+
+        <section class="control-section" aria-label="Object controls">
+          <h3>Form</h3>
+          <p id="panel-object" class="panel-object">Swan</p>
+          <div class="field-row">
+            <button id="previous-object" class="secondary-button" type="button">← Previous</button>
+            <button id="next-object" class="secondary-button" type="button">Next →</button>
+          </div>
+        </section>
+
+        <div class="control-panel__footer">
+          <button id="return-button" class="text-button" type="button">Return to experience</button>
+          <button id="exit-button" class="exit-button" type="button">Exit experience</button>
+        </div>
+      </aside>
+
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+      <div id="loading-ribbon" class="loading-ribbon" hidden>
+        <span class="loading-ribbon__spark" aria-hidden="true"></span>
+        <span id="loading-text">Preparing the scene…</span>
+      </div>
+    </main>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

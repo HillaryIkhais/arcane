@@ -1,0 +1,22 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+preview-*.png
+
+# --- push hygiene: local scratch, caches, secrets
+.DS_Store
+.pytest_cache/
+.opencode/
+.agents/
+assets/work/
+TouchDesigner/Backup/
+TouchDesigner/TDImportCache/
+TouchDesigner/tracker.log
+TouchDesigner/ARCANE.1.toe
+TouchDesigner/assets/work/
+TouchDesigner/__pycache__/
+
+# python bytecode
+__pycache__/
+*.py[cod]
