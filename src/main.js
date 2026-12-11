@@ -505,7 +505,7 @@ function applyGestureSnapshot(snapshot) {
     const nextId = nextObjectId(controller.getSelectedId(), 1);
     updateObjectLabel();
     showHint(
-      accepted ? `Calling ${OBJECT_BY_ID.get(nextId)?.shortLabel ?? 'the next form'} home` : 'Transition in progress',
+      accepted ? `Materializing ${OBJECT_BY_ID.get(nextId)?.shortLabel ?? 'the next form'}` : 'Transition in progress',
       accepted ? `materialize-${nextId}` : 'transition-busy',
       accepted ? 2400 : 1600,
     );
