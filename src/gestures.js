@@ -398,13 +398,20 @@ export class GestureInterpreter {
       interaction.ratio = null;
       return null;
     }
-    const ratio = primary.metrics.pinchRatio;
+    const ratio = primary.metrics.pinchRatio2D ?? primary.metrics.pinchRatio;
     const contactRatio = this.settings.pinchVanishContactRatio ?? 0.19;
     const releaseRatio = this.settings.pinchVanishReleaseRatio ?? 0.26;
     const confirmFrames = this.settings.pinchVanishConfirmFrames ?? 2;
     interaction.ratio = ratio;
 
     if (interaction.state === 'ready') {
+      // Deep pinch (fingertips well past contact) confirms in one frame;
+      // near-threshold contact still needs consecutive-frame confirmation.
+      if (ratio <= contactRatio * 0.55) {
+        interaction.state = 'pinched';
+        interaction.contactFrames = 0;
+        return 'pinch-contact';
+      }
       interaction.contactFrames = ratio <= contactRatio ? interaction.contactFrames + 1 : 0;
       if (interaction.contactFrames >= confirmFrames) {
         interaction.state = 'pinched';
@@ -448,7 +455,7 @@ export class GestureInterpreter {
       pinchPoint: primary?.filteredPinchPoint ?? null,
       pinchEvent,
       pinchInteractionState: this.pinchInteraction.state,
-      pinchRatio: primary?.metrics?.pinchRatio ?? null,
+      pinchRatio: primary?.metrics?.pinchRatio2D ?? primary?.metrics?.pinchRatio ?? null,
       indexAngle: primary?.filteredAngle ?? null,
     };
   }

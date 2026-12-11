@@ -7,17 +7,18 @@ export const SETTINGS = Object.freeze({
   cameraHeight: 720,
   pinchOnRatio: 0.38,
   pinchOffRatio: 0.56,
-  // Dedicated pinch-to-vanish interaction (primary hand). These are much
-  // tighter than the generic pinch classification above: fingertips must
-  // genuinely meet (<=0.19 palm widths) before the element vanishes, and
-  // separation past 0.26 releases the dissolve. Hysteresis between the two
+  // Dedicated pinch-to-vanish interaction (primary hand), measured on the
+  // PROJECTED 2D fingertip distance (pinchRatio2D): real pinches keep a 3D
+  // ratio of ~0.25-0.35 because the thumb sits in front of the index plane,
+  // so a 0.19 3D threshold simply never fires on a real hand. On 2D, firm
+  // contact is <=0.24 palm widths; separation past 0.33 releases. Hysteresis
   // prevents landmark jitter from toggling the interaction.
-  pinchVanishContactRatio: 0.19,
-  pinchVanishReleaseRatio: 0.26,
-  // Dissolve progress maps separation 0.26 -> 0.58 palm widths: pulling the
+  pinchVanishContactRatio: 0.24,
+  pinchVanishReleaseRatio: 0.33,
+  // Dissolve progress maps separation 0.33 -> 0.85 palm widths (2D): pulling the
   // fingers apart literally pulls the form apart, at whatever speed the
   // user separates. Complete separation completes the dissolve.
-  pinchVanishFullRatio: 0.58,
+  pinchVanishFullRatio: 0.85,
   pinchVanishConfirmFrames: 2,
   // Two confirmed inference frames at 30 FPS ≈ 67 ms. A deliberate pose
   // change can fire without waiting for a neutral frame or a long cooldown.

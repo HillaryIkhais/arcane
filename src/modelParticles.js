@@ -914,7 +914,7 @@ export class ParticleTransitionController {
         // saturate into a solid core even when most fragments are unreleased.
         // Smaller stamps break the core up, and alpha fades as separation
         // completes so later frames disperse instead of intensifying.
-        if (this.hideUnreleased) alpha *= 0.55 * Math.min(1, 0.22 / (0.08 + eased));
+        if (this.hideUnreleased) alpha *= 0.8 * Math.min(1, 0.30 / (0.10 + eased));
         // Slightly larger stamps keep thin anatomy connected: the swan's
         // neck has few samples, so small stamps left a black gap between the
         // head cluster and the body.
@@ -941,7 +941,7 @@ export class ParticleTransitionController {
         // Pinch lifecycle continues into the cloud: same reduced stamps and
         // dimming, so completion does not pop back to full brightness/size.
         if (this.hideUnreleased) {
-          alpha *= 0.18;
+          alpha *= 0.22;
           sizeScale *= 0.58;
         }
       } else {

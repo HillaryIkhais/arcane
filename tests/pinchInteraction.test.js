@@ -44,15 +44,15 @@ function primedInterpreter() {
 }
 
 test('pinch-vanish thresholds sit inside the contact/release hysteresis band', () => {
-  assert.ok(SETTINGS.pinchVanishContactRatio >= 0.18 && SETTINGS.pinchVanishContactRatio <= 0.2);
-  assert.ok(SETTINGS.pinchVanishReleaseRatio >= 0.23 && SETTINGS.pinchVanishReleaseRatio <= 0.28);
+  assert.ok(SETTINGS.pinchVanishContactRatio >= 0.2 && SETTINGS.pinchVanishContactRatio <= 0.28);
+  assert.ok(SETTINGS.pinchVanishReleaseRatio >= 0.28 && SETTINGS.pinchVanishReleaseRatio <= 0.38);
   assert.ok(SETTINGS.pinchVanishContactRatio < SETTINGS.pinchVanishReleaseRatio);
   assert.equal(SETTINGS.pinchVanishConfirmFrames, 2);
 });
 
 test('contact needs two consecutive frames at/below the contact ratio', () => {
   const interpreter = primedInterpreter();
-  assert.equal(frame(interpreter, 0.1, 100).pinchEvent, null);
+  assert.equal(frame(interpreter, 0.2, 100).pinchEvent, null);
   assert.equal(frame(interpreter, 0.9, 133).pinchEvent, null);
   assert.equal(frame(interpreter, 0.19, 166).pinchEvent, null);
   const contact = frame(interpreter, 0.15, 199);
@@ -67,14 +67,20 @@ test('separating fires once past the release ratio and latches', () => {
   frame(interpreter, 0.1, 100);
   frame(interpreter, 0.1, 133);
   // Inside the hysteresis band: still pinched, no separation yet.
-  assert.equal(frame(interpreter, 0.22, 166).pinchEvent, null);
+  assert.equal(frame(interpreter, 0.28, 166).pinchEvent, null);
   assert.equal(interpreter.pinchInteraction.state, 'pinched');
-  const separating = frame(interpreter, 0.27, 199);
+  const separating = frame(interpreter, 0.35, 199);
   assert.equal(separating.pinchEvent, 'pinch-separating');
   // Jitter back together and apart: latched, no restart.
   assert.equal(frame(interpreter, 0.1, 232).pinchEvent, null);
   assert.equal(frame(interpreter, 0.6, 265).pinchEvent, null);
   assert.equal(interpreter.pinchInteraction.state, 'separating');
+});
+
+test('deep pinch confirms in a single frame', () => {
+  const interpreter = primedInterpreter();
+  // 0.10 is well under half the contact ratio: unmistakable fingertip meet.
+  assert.equal(frame(interpreter, 0.1, 100).pinchEvent, 'pinch-contact');
 });
 
 test('re-arm restores a fresh pinch cycle', () => {
@@ -83,20 +89,20 @@ test('re-arm restores a fresh pinch cycle', () => {
   frame(interpreter, 0.1, 133);
   frame(interpreter, 0.5, 166);
   interpreter.rearmPinchInteraction();
-  assert.equal(frame(interpreter, 0.1, 199).pinchEvent, null);
-  assert.equal(frame(interpreter, 0.1, 232).pinchEvent, 'pinch-contact');
+  assert.equal(frame(interpreter, 0.2, 199).pinchEvent, null);
+  assert.equal(frame(interpreter, 0.2, 232).pinchEvent, 'pinch-contact');
 });
 
 test('losing the primary hand mid-pinch resets to ready', () => {
   const interpreter = primedInterpreter();
-  frame(interpreter, 0.1, 100);
-  assert.equal(frame(interpreter, 0.1, 133).pinchEvent, 'pinch-contact');
+  frame(interpreter, 0.2, 100);
+  assert.equal(frame(interpreter, 0.2, 133).pinchEvent, 'pinch-contact');
   interpreter.process({ landmarks: [], handedness: [] }, 166);
   assert.equal(interpreter.pinchInteraction.state, 'ready');
   frame(interpreter, 1.0, 199);
   frame(interpreter, 1.0, 232);
-  assert.equal(frame(interpreter, 0.1, 265).pinchEvent, null);
-  assert.equal(frame(interpreter, 0.1, 298).pinchEvent, 'pinch-contact');
+  assert.equal(frame(interpreter, 0.2, 265).pinchEvent, null);
+  assert.equal(frame(interpreter, 0.2, 298).pinchEvent, 'pinch-contact');
 });
 
 test('pinch ratio is palm-relative, not screen-relative', () => {

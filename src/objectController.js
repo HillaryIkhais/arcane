@@ -407,14 +407,17 @@ export class ObjectController {
   setPinchDissolveProgress(ratio) {
     if (!this.pinchVanishActive || this.transition.phase !== TRANSITION_PHASES.DISSOLVING) return;
     if (!Number.isFinite(ratio)) return;
-    const from = this.settings.pinchVanishReleaseRatio ?? 0.26;
-    const to = this.settings.pinchVanishFullRatio ?? 0.58;
+    const from = this.settings.pinchVanishReleaseRatio ?? 0.33;
+    const to = this.settings.pinchVanishFullRatio ?? 0.85;
     const t = THREE.MathUtils.clamp((ratio - from) / Math.max(to - from, 0.001), 0, 1);
     // Map separation onto the scatter-release field: at the release ratio a
     // sparse uniform fraction of fragments has shed over the whole former
     // silhouette; full separation releases all of them. (Particle update
     // multiplies FSM progress by 1.25 in pinch mode, hence the division.)
-    const dissolveTarget = 0.02 + 0.98 * Math.pow(t, 1.5);
+    // Compressed curve: first separation already sheds a visible sparse
+    // fraction (no dead zone); release then grows sub-linearly so mid-
+    // separation does not pop. Full separation completes.
+    const dissolveTarget = 0.05 + 0.95 * Math.pow(t, 0.8);
     const progress = Math.min(1, dissolveTarget / 1.25);
     if (t >= 1) {
       this.transition.elapsed = this.transition.disintegrateDuration;

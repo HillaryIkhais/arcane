@@ -428,7 +428,7 @@ function applyGestureSnapshot(snapshot) {
     // Pinch candidate: fingertip distance already at/below the vanish
     // contact ratio. Freeze anchor + spatial inputs from this frame so the
     // closing fingers cannot drag/resize the cube before contact confirms.
-    const pinchCandidate = (primary.metrics?.pinchRatio ?? 1) <= (SETTINGS.pinchVanishContactRatio ?? 0.19)
+    const pinchCandidate = ((primary.metrics?.pinchRatio2D ?? primary.metrics?.pinchRatio) ?? 1) <= (SETTINGS.pinchVanishContactRatio ?? 0.24)
       || controller.pinchFrozen;
     pinchCandidateActive = pinchCandidate;
     if (!pinchCandidate) targetAnchor.copy(interactionPointToWorld(anchorPoint, anchorPoint.z));

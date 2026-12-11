@@ -84,6 +84,11 @@ export function analyzeHand(landmarks) {
   const palmWidth = Math.max(distance3D(indexMcp, pinkyMcp), 0.001);
   const pinchDistance = distance3D(thumbTip, indexTip);
   const pinchRatio = pinchDistance / palmWidth;
+  // Projected 2D ratio: what "fingertips meet" looks like to the camera.
+  // MediaPipe z is a noisy relative depth, so a visually firm pinch often
+  // keeps a 3D ratio of 0.25-0.35 and never reaches tight 3D thresholds.
+  const palmWidth2D = Math.max(distance2D(indexMcp, pinkyMcp), 0.001);
+  const pinchRatio2D = distance2D(thumbTip, indexTip) / palmWidth2D;
 
   const fingerScores = FINGER_CHAINS.map(([mcpIndex, pipIndex, tipIndex]) => {
     const wristToPip = distance3D(wrist, landmarks[pipIndex]);
@@ -121,6 +126,7 @@ export function analyzeHand(landmarks) {
 
   return {
     pinchRatio,
+    pinchRatio2D,
     pinchDistance,
     palmWidth,
     pinchPoint: midpoint2D(thumbTip, indexTip),
