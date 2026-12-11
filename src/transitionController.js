@@ -178,10 +178,10 @@ export class TransitionController {
     if (this.frozen || !Number.isFinite(delta) || delta <= 0) return;
     // A stalled tab must not teleport through a whole phase: with 0.3–0.34 s
     // phases, a single 300 ms frame used to skip the entire dissolve and dump
-    // every particle at full opacity in one frame. Advance at most 120 ms per
+    // every particle at full opacity in one frame. Advance at most 250 ms per
     // update; normal 60 fps frames are unaffected and slow frames still move
     // in real time instead of jumping.
-    const step = Math.min(delta, 0.12);
+    const step = Math.min(delta, 0.25);
 
     if (this.phase === TRANSITION_PHASES.DISSOLVING) {
       this.elapsed += step;

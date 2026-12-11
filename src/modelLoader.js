@@ -280,6 +280,11 @@ export function setModelOpacity(root, opacity) {
     // is a shader discard, so it needs no transparent pass at opacity 1.
     const needsBlend = material.userData.baseTransparent || material.opacity < 0.999;
     if (material.transparent !== needsBlend) material.transparent = needsBlend;
+    // A fading ghost mesh must not write depth: it would occlude the
+    // converging particle field behind it and render as a black
+    // silhouette (caught at materialize 60%: snoopy read near-black
+    // while its grains were hidden behind the mesh's own depth).
+    material.depthWrite = !needsBlend;
   }
 }
 

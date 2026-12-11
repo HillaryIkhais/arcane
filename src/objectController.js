@@ -781,8 +781,15 @@ export class ObjectController {
         // Resolve the surface early: at 35% the erosion is nearly gone and the
         // mesh is half opaque, so the head reads as a solid form rather than a
         // hollow shell with particles bursting out of it.
-        dissolveAmount = 1.25 - Math.pow(progress, 0.35) * 1.5;
-        item.opacity = THREE.MathUtils.smoothstep(progress, 0.02, 0.6);
+        // The mesh resolves LAST: particles carry the incoming silhouette
+        // (converging + colour-shifted) while the GLB stays a ghost, only
+        // becoming solid as the field settles onto its surface. No pop-in
+        // behind the cloud.
+        // Keep erosion near-zero during assembly: discarding front
+        // fragments revealed dark unlit backfaces (black ghost at 60%).
+        // Uniform opacity fade alone ghosts the mesh in cleanly.
+        dissolveAmount = 1.25 - Math.pow(progress, 0.45) * 1.5;
+        item.opacity = THREE.MathUtils.smoothstep(progress, 0.55, 0.98);
         shimmer = (1 - THREE.MathUtils.smoothstep(progress, 0, 0.3)) * 0.35;
         dissolveColor = this.items.get(this.transitionTargetId ?? this.selectedId)?.definition.aura ?? dissolveColor;
       } else if (isSelected && phase === TRANSITION_PHASES.SETTLING) {

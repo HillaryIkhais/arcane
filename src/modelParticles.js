@@ -567,22 +567,37 @@ export const GPU_FIELD_VERTEX_SHADER = `
       ? smoothstep(rank * 0.9, rank * 0.9 + 0.1, dissolve)
       : 1.0;
     // Expanded, diffused cloud position (the dissolved end-state).
-    float growAmt = uPinch > 0.5 ? 0.25 : 0.28;
-    float spreadAmt = uPinch > 0.5 ? 0.3 : 0.3;
+    float growAmt = uPinch > 0.5 ? 0.25 : 0.62;
+    float spreadAmt = uPinch > 0.5 ? 0.3 : 0.5;
     vec3 growPos = position * (1.0 + growAmt * dissolve)
       + aDiffuse * (dissolve * uRadius * spreadAmt);
-    float wobAmp = release * (0.012 + 0.05 * dissolve) * (0.35 + uCurl * 5.0);
+    float wobAmp = release * (0.02 + 0.09 * dissolve) * (0.5 + uCurl * 6.0);
     vec3 wobble = vec3(
       sin(uTime * 0.9 + aSeed * 7.0 + position.y * 4.3),
       cos(uTime * 0.8 + aSeed * 5.0 + position.z * 3.7),
       sin(uTime * 0.7 + aSeed * 3.0 + position.x * 4.1)) * wobAmp;
+    float hash01 = fract(aSeed * 0.318);
     vec3 cloudPos = mix(position, growPos, release)
       + aNormal * (release * uLift * 1.3) + wobble;
+    if (uMode > 1.5 && uMode < 4.5) {
+      // Continuous stateless flow: rotate the cloud around the cube centre
+      // axis at a per-particle rate. Applied to cloudPos before the mode
+      // branches, so flow/hold keep moving and materialize spirals the
+      // same field into the incoming form with no position jump.
+      float rotSpeed = (0.9 + 0.7 * hash01) * (0.6 + uCurl * 6.0);
+      float ang = uTime * rotSpeed;
+      float ca = cos(ang);
+      float sa = sin(ang);
+      vec3 relC = cloudPos - uCenter;
+      cloudPos = uCenter + vec3(
+        relC.x * ca - relC.z * sa,
+        relC.y + sin(uTime * 0.9 + aSeed * 9.0) * uRadius * 0.08,
+        relC.x * sa + relC.z * ca);
+    }
     vec3 pos = cloudPos;
     vec3 col = aColor;
     float alpha = 1.0;
     float sizeMul = 1.0;
-    float hash01 = fract(aSeed * 0.318);
     if (uMode < 1.5) {
       if (uPinch > 0.5) {
         float t = 0.10 + dissolve * 0.12;
@@ -596,7 +611,9 @@ export const GPU_FIELD_VERTEX_SHADER = `
       } else {
         col = mix(aColor, uAccent, dissolve * 0.05);
         alpha = release * (0.45 + 0.28 * hash01);
-        alpha *= 0.85 * (1.0 - 0.25 * dissolve);
+        float satD = (max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b)))
+          / max(max(col.r, max(col.g, col.b)), 0.001);
+        alpha *= mix(0.85, 1.6, satD) * (1.0 - 0.25 * dissolve);
         // Luminous lift: linear-space albedo (dragon red ~0.31,0.06,0.03)
         // reads near-black at grain alpha; saturation+brightness lift
         // keeps endpoint grains glowing in the object's own hue.
@@ -625,7 +642,9 @@ export const GPU_FIELD_VERTEX_SHADER = `
         col = clamp(mix(vec3(lumP), col, 1.8) * 2.2, 0.0, 1.0);
         pos = mix(pos, uCenter, 0.18);
       } else {
-        alpha *= aKind > 1.5 ? 0.14 : 0.55;
+        float satF = (max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b)))
+          / max(max(col.r, max(col.g, col.b)), 0.001);
+        alpha *= aKind > 1.5 ? 0.14 : mix(0.55, 0.85, satF);
         float lumF = dot(col, vec3(0.299, 0.587, 0.114));
         col = clamp(mix(vec3(lumF), col, 1.25) * 1.4, 0.0, 1.0);
         sizeMul *= aKind > 1.5 ? 0.9 : 1.7;
@@ -635,15 +654,19 @@ export const GPU_FIELD_VERTEX_SHADER = `
       sizeMul *= 1.0 - aExtremity * 0.65;
     } else if (uMode < 4.5) {
       float e = cubicEase(prog);
-      float conv = smoothstep(0.02, 0.6, e);
-      float delay = (1.0 - aReveal) * 0.3;
+      float conv = smoothstep(0.0, 0.85, prog);
+      float delay = (1.0 - aReveal) * 0.18;
       float rev = smoothstep(delay, delay + 0.32, conv);
+      // A per-particle fraction stays as ambient cloud volume behind the
+      // forming silhouette, so condensation does not darken into a shell
+      // with black gaps between surface grains.
+      rev *= mix(0.72, 1.0, hash01);
       pos = mix(cloudPos, aTargetPos, rev);
       float targetMix = smoothstep(0.08, 0.86, conv);
       vec3 carryCol = aColor * 0.78 + uAccent * 0.22;
-      col = aTargetColor * targetMix + carryCol * (1.0 - targetMix);
-      alpha = 0.05 + rev * 0.4;
-      sizeMul = 0.8 - conv * 0.18;
+      col = clamp((aTargetColor * targetMix + carryCol * (1.0 - targetMix)) * 1.35, 0.0, 1.0);
+      alpha = 0.55 + rev * 0.45;
+      sizeMul = 1.1 - conv * 0.3;
     } else {
       float e = cubicEase(prog);
       pos = aTargetPos;
@@ -654,7 +677,17 @@ export const GPU_FIELD_VERTEX_SHADER = `
     if (uMode > 1.5 && uMode < 3.5 && uPinch < 0.5) {
       // Flow/hold: pull the cloud off the clamp faces toward the volume
       // centre so the resting cloud is a volume, not a plastered square.
-      pos = mix(pos, uCenter, 0.3);
+      pos = mix(pos, uCenter, 0.15);
+    }
+    if (uMode > 1.5 && uMode < 3.5) {
+      // Travelling waves through the field: position-dependent phase makes
+      // density itself stream, so motion is traceable frame to frame
+      // (pure rotation of a near-uniform cloud is invisible in density).
+      float waveAmp = 0.055 * (0.5 + hash01);
+      pos += vec3(
+        sin(pos.y * 4.0 + uTime * 1.3 + aSeed * 6.28),
+        sin(pos.z * 3.0 - uTime * 1.1 + aSeed * 4.0),
+        sin(pos.x * 3.5 + uTime * 0.9 + aSeed * 2.0)) * waveAmp;
     }
     if (uMode > 0.5) {
       pos = clamp(pos, uCubeCenter - uCubeHalf * 0.94, uCubeCenter + uCubeHalf * 0.94);

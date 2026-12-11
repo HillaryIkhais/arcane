@@ -474,7 +474,7 @@ export class AmbientField {
         horizontal: true,
       });
     }
-    if (objectPosition && !pinchInteraction && this.personality === 'dragon' && this.previousBeat < 0 && beat >= 0) {
+    if (objectPosition && !pinchInteraction && (context.energy ?? 0) < 0.05 && this.personality === 'dragon' && this.previousBeat < 0 && beat >= 0) {
       this.beatCount += 1;
       if (this.beatCount % 2 === 0) {
         this.emitRipple(objectPosition, 0xff9a4d, {
