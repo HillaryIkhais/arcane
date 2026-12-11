@@ -21,8 +21,9 @@ Camera access works on `localhost`. A deployed build must be served over HTTPS b
 
 ## Start the app
 
+From the repository root:
+
 ```bash
-cd /Users/ikhaisoshuare/Downloads/HOBBY
 npm install
 npm run dev
 ```
@@ -33,7 +34,9 @@ Open the URL printed by Vite. The default is:
 http://localhost:5173
 ```
 
-If port 5173 is occupied, Vite picks the next free port. The development/QA instance used `http://localhost:5190`.
+If port 5173 is occupied, Vite picks the next free port.
+
+To stop the dev server, press `Ctrl+C` in the terminal that is running `npm run dev`. Closing the browser tab does not stop it, and browser JavaScript cannot close a tab that it did not open — leave the app with the ARCANE exit action instead.
 
 Camera permission is the only required entry action. Choose **Enter Experience**, allow the camera, then raise your viewer-left hand in the L shape. The environment activates by itself; there is no second required button. **Skip guide** is an optional compatibility control and calls the same no-op `calibrate()` path.
 
@@ -209,7 +212,7 @@ Current results: syntax check clean, **47/47 tests pass**, production build succ
 `assets/work/qa/flow/capture_flow.py` drives the real app in headless Chromium with an emulated canvas camera and deterministic 21-landmark fixtures injected through `window.__ARCANE__.injectHands()`. It verifies Tests A–F: no auto-spawn, coordinated cuboid + Swan activation, spatial left/right/span control, the full SWAN → SNOOPY → FLOWERS → DRAGON → SWAN sequence, role stability on crossing/occlusion, sustained primary-curl deactivation, and hidden production diagnostics. It captures all 13 required states into `assets/work/qa/flow/stages/` and lists them in `report.json → stateCaptures`.
 
 ```bash
-ARCANE_URL=http://localhost:5190 /opt/anaconda3/bin/python3 -u assets/work/qa/flow/capture_flow.py
+ARCANE_URL=http://localhost:5173 python3 -u assets/work/qa/flow/capture_flow.py
 ```
 
 Final definitive-flow result in `assets/work/qa/flow/report.json`: **40/40 PASS, 0 console errors**, generated 2026-11-28T12:01:56Z, final flow `camera_idle` after deliberate exit, `rejectedTransitions: 0`. Earlier non-zero runs were caused by the QA harness polling transient states and by an over-short QA grace/fade under GPU contention; the harness now reads the app's own transition log and uses QA-only timings without changing product values. Continuous recording: `assets/work/qa/flow/video/flow_demo.webm`. The 13 required screenshots are listed in `report.json → stateCaptures`; extra curl, fully-formed, span-scale and post-exit frames are also in `assets/work/qa/flow/stages/`.
@@ -231,7 +234,7 @@ The harness temporarily uses `trackingGraceMs: 30000`, `idleTimeoutMs: 60000`, `
 - **S9** calibration diagnostics overlay fields present.
 
 ```bash
-ARCANE_URL=http://localhost:5190 /opt/anaconda3/bin/python3 -u assets/work/qa/flow/validate_spatial.py
+ARCANE_URL=http://localhost:5173 python3 -u assets/work/qa/flow/validate_spatial.py
 ```
 
 Result in `assets/work/qa/flow/spatial_report.json`: **36/36 PASS, 0 console errors**. The two added checks prove the combined scale envelope at both extremes: raw span 0.72 → combined 0.8; raw depth 1.3 → combined 1.2. Screenshots are in `assets/work/qa/flow/spatial/`; `compare_reference.py` measures rendered-vs-reference frame proportions.
