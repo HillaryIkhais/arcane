@@ -754,7 +754,7 @@ export class ObjectController {
         // alpha, so a power curve keeps the visible trade even (mesh
         // ghosting out gradually while particles take over) instead of
         // holding solid then vanishing at the tail.
-        item.opacity = Math.pow(Math.max(0, 1 - progress), 1.35);
+        item.opacity = Math.pow(Math.max(0, 1 - progress), 2.2);
         // Spread the erosion front through the measured threshold band
         // (p10 0.31 / median 0.41 / p90 0.63): a near-linear amount sweep
         // crosses the whole band in mid-progress and decapitates the form;

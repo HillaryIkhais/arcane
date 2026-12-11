@@ -589,17 +589,22 @@ export const GPU_FIELD_VERTEX_SHADER = `
         vec3 tgt = max(uAccent, vec3(0.97, 0.931, 0.873));
         col = mix(aColor, tgt, t);
         alpha = release * (0.45 + 0.28 * hash01);
-        alpha *= 0.8 * min(1.0, 0.30 / (0.10 + dissolve));
+        alpha *= 1.0 * min(1.0, 0.38 / (0.12 + dissolve));
         alpha *= 1.0 + aYNorm * 0.9;
-        sizeMul = (1.05 + release * 0.3) * 0.45;
+        sizeMul = 0.85 + release * 0.3;
         if (release <= 0.001) alpha = 0.0;
       } else {
         col = mix(aColor, uAccent, dissolve * 0.05);
         alpha = release * (0.45 + 0.28 * hash01);
-        alpha *= 0.12 * (1.0 - 0.55 * dissolve);
+        alpha *= 0.85 * (1.0 - 0.25 * dissolve);
+        // Luminous lift: linear-space albedo (dragon red ~0.31,0.06,0.03)
+        // reads near-black at grain alpha; saturation+brightness lift
+        // keeps endpoint grains glowing in the object's own hue.
+        float lumD = dot(col, vec3(0.299, 0.587, 0.114));
+        col = clamp(mix(vec3(lumD), col, 1.25) * 1.45, 0.0, 1.0);
         alpha *= 1.0 + aYNorm * 0.9;
-        if (aKind > 1.5) alpha *= 0.35;
-        sizeMul = (2.4 + dissolve * 1.8) * (aKind > 1.5 ? 0.25 : 1.0);
+        if (aKind > 1.5) alpha *= 0.5;
+        sizeMul = (1.15 + dissolve * 0.55) * (aKind > 1.5 ? 0.5 : 1.0);
         if (release <= 0.001) alpha *= 0.06;
       }
       float extFade = smoothstep(0.3, 0.9, dissolve);
@@ -611,8 +616,8 @@ export const GPU_FIELD_VERTEX_SHADER = `
       alpha = 0.5 + pulse * 0.1;
       sizeMul = 1.0 + pulse * 0.1;
       if (uPinch > 0.5) {
-        alpha *= 0.5;
-        sizeMul *= 0.58;
+        alpha *= 0.65;
+        sizeMul *= 0.85;
         alpha *= 1.0 + aYNorm * 0.9;
         // Saturation lift: low-alpha particles over a bright room must keep
         // the object's colours readable (flowers pink/green).
@@ -620,8 +625,10 @@ export const GPU_FIELD_VERTEX_SHADER = `
         col = clamp(mix(vec3(lumP), col, 1.8) * 2.2, 0.0, 1.0);
         pos = mix(pos, uCenter, 0.18);
       } else {
-        alpha *= aKind > 1.5 ? 0.04 : 0.08;
-        sizeMul *= aKind > 1.5 ? 0.9 : 3.8;
+        alpha *= aKind > 1.5 ? 0.14 : 0.55;
+        float lumF = dot(col, vec3(0.299, 0.587, 0.114));
+        col = clamp(mix(vec3(lumF), col, 1.25) * 1.4, 0.0, 1.0);
+        sizeMul *= aKind > 1.5 ? 0.9 : 1.7;
         alpha *= 1.0 + aYNorm * 0.9;
       }
       alpha *= 1.0 - aExtremity * 0.9;
@@ -716,7 +723,7 @@ export class ParticleTransitionController {
       const kindRoll = r1;
       const kind = kindRoll < 0.88 ? 0 : kindRoll < 0.97 ? 1 : 2;
       this.aKind[i] = kind;
-      this.aSize[i] = kind === 0 ? 0.028 + r2 * 0.017 : kind === 1 ? 0.05 + r2 * 0.02 : 0.07 + r2 * 0.03;
+      this.aSize[i] = kind === 0 ? 0.010 + r2 * 0.008 : kind === 1 ? 0.018 + r2 * 0.010 : 0.028 + r2 * 0.014;
       // Seeded diffusion direction (uniform sphere).
       const theta = r0 * Math.PI * 2;
       const phi = Math.acos(2 * r2 - 1);
