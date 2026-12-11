@@ -518,6 +518,9 @@ export class ObjectController {
     this.cloud.setTarget(samples);
     this.transitionSourceId = item.id;
     this.transitionTargetId = item.id;
+    // Initial summon is mesh-led (reference: fully formed within ~250ms);
+    // later materializations are particle-led with the mesh resolving last.
+    this._initialReveal = true;
 
     return this.transition.reveal();
   }
@@ -591,6 +594,7 @@ export class ObjectController {
     }
 
     if (phase === TRANSITION_PHASES.SETTLING) {
+      this._initialReveal = false;
       this.cloud.beginSettle();
       return;
     }
@@ -788,8 +792,12 @@ export class ObjectController {
         // Keep erosion near-zero during assembly: discarding front
         // fragments revealed dark unlit backfaces (black ghost at 60%).
         // Uniform opacity fade alone ghosts the mesh in cleanly.
-        dissolveAmount = 1.25 - Math.pow(progress, 0.45) * 1.5;
-        item.opacity = THREE.MathUtils.smoothstep(progress, 0.55, 0.98);
+        dissolveAmount = this._initialReveal
+          ? 1.25 - Math.pow(progress, 0.35) * 1.5
+          : 1.25 - Math.pow(progress, 0.45) * 1.5;
+        item.opacity = this._initialReveal
+          ? THREE.MathUtils.smoothstep(progress, 0.05, 0.55)
+          : THREE.MathUtils.smoothstep(progress, 0.55, 0.98);
         shimmer = (1 - THREE.MathUtils.smoothstep(progress, 0, 0.3)) * 0.35;
         dissolveColor = this.items.get(this.transitionTargetId ?? this.selectedId)?.definition.aura ?? dissolveColor;
       } else if (isSelected && phase === TRANSITION_PHASES.SETTLING) {
