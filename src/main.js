@@ -956,6 +956,10 @@ function animate(timestampMs) {
   controller.setPose(primaryAnchor, orientation);
   controller.setAttached(visible);
   controller.update(delta, app.elapsed, delta);
+  const renderedPhase = controller.transition.phase;
+  scene.setBloomAllowed(
+    renderedPhase === TRANSITION_PHASES.ACTIVE || renderedPhase === TRANSITION_PHASES.IDLE,
+  );
 
   // The interaction volume is a fixed multiple of the live hand length, so
   // it tracks the viewer and stays stable while the object beneath it
@@ -1206,7 +1210,11 @@ window.addEventListener('beforeunload', () => {
 });
 
 const loadingPromise = controller.loadAll();
-loadingPromise.then(() => setLoading(null));
+loadingPromise.then(async () => {
+  await scene.compile();
+  scene.warmup(controller.items.values());
+  setLoading(null);
+});
 
 const searchParams = new URLSearchParams(window.location.search);
 const requestedQuality = searchParams.get('quality');
@@ -1260,6 +1268,18 @@ window.__ARCANE__ = {
     const snapshot = gestures.process(result, timestampMs);
     applyGestureSnapshot(snapshot);
     return snapshot;
+  },
+  /** QA: place the preview anchor through the same normalized→world mapping. */
+  previewAnchorAtNormalized(x, y, z = 0, orientation = null) {
+    targetAnchor.copy(interactionPointToWorld({ x, y, z }, z));
+    primaryAnchor.copy(targetAnchor);
+    primaryVisible = true;
+    if (orientation) {
+      spatial.orientation.yaw = orientation.yaw ?? spatial.orientation.yaw;
+      spatial.orientation.pitch = orientation.pitch ?? spatial.orientation.pitch;
+      spatial.orientation.roll = orientation.roll ?? spatial.orientation.roll;
+    }
+    return { position: targetAnchor.toArray(), orientation: { ...spatial.orientation } };
   },
   getPerformance() {
     return {

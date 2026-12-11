@@ -34,8 +34,8 @@ function buildEdges(size) {
 /**
  * The spatial container, now a living environment.
  *
- * It keeps the essential structure — eight corners, twelve edges, transparent
- * interior, perspective containment — but the edges draw themselves in
+ * It keeps the essential structure — eight corners, twelve edges and
+ * perspective containment — but the edges draw themselves in
  * sequence, light pulses flow along them, corners illuminate one after
  * another, and everything brightens with the primary hand's velocity. A
  * localized sprite marks a pinch. All of it remains translucent so the person
@@ -61,7 +61,7 @@ export class InteractionCuboid {
     this._localPinch = new THREE.Vector3();
 
     // The box is sized in hand lengths and may be re-sized as the viewer
-    // moves; every edge, corner and the interior are rebuilt from it.
+    // moves; every edge and corner is rebuilt from it.
     this.size = new THREE.Vector3(BOX_SIZE.width, BOX_SIZE.height, BOX_SIZE.depth);
     this.edges = buildEdges(this.size);
 
@@ -90,23 +90,6 @@ export class InteractionCuboid {
     this.edgeLines.renderOrder = 5;
     this.edgeLines.frustumCulled = false;
     this.group.add(this.edgeLines);
-
-    // A faint interior tint gives depth without hiding the webcam.
-    this.interiorMaterial = new THREE.MeshBasicMaterial({
-      color: 0xc9f6ff,
-      transparent: true,
-      opacity: 0.012,
-      side: THREE.BackSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    this.interior = new THREE.Mesh(
-      new THREE.BoxGeometry(this.size.x, this.size.y, this.size.z),
-      this.interiorMaterial,
-    );
-    this.interior.name = 'cuboid-transparent-interior';
-    this.interior.renderOrder = 1;
-    this.group.add(this.interior);
 
     this.nodeMaterial = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -140,20 +123,14 @@ export class InteractionCuboid {
           // Faceted octahedra read as measured corner points rather than soft
           // decorative dots, while keeping one tiny draw per marker.
           const node = new THREE.Mesh(
-            new THREE.OctahedronGeometry(0.032, 0),
+            new THREE.OctahedronGeometry(0.024, 0),
             this.nodeMaterial.clone(),
           );
           node.position.copy(position);
           node.renderOrder = 7;
           this.group.add(node);
 
-          const halo = new THREE.Sprite(this.haloMaterial.clone());
-          halo.position.copy(position);
-          halo.scale.setScalar(0.18);
-          halo.renderOrder = 6;
-          this.group.add(halo);
-
-          this.nodes.push({ node, halo, index: cornerIndex, position });
+          this.nodes.push({ node, index: cornerIndex, position });
           cornerIndex += 1;
         }
       }
@@ -196,9 +173,6 @@ export class InteractionCuboid {
     this.size.set(w, h, d);
     this.edges = buildEdges(this.size);
 
-    this.interior.geometry.dispose();
-    this.interior.geometry = new THREE.BoxGeometry(w, h, d);
-
     let index = 0;
     for (const x of [-1, 1]) {
       for (const y of [-1, 1]) {
@@ -207,7 +181,6 @@ export class InteractionCuboid {
           if (entry) {
             entry.position.set((x * w) / 2, (y * h) / 2, (z * d) / 2);
             entry.node.position.copy(entry.position);
-            entry.halo.position.copy(entry.position);
           }
           index += 1;
         }
@@ -277,7 +250,6 @@ export class InteractionCuboid {
     this.segmentGeometry.attributes.position.needsUpdate = true;
     this.segmentGeometry.attributes.color.needsUpdate = true;
     this.edgeMaterial.opacity = opacity;
-    this.interiorMaterial.opacity = 0.012 * opacity * (1 + speedGlow * 0.4);
 
     // Sequential corner illumination, then a slow breathing pulse.
     for (const entry of this.nodes) {
@@ -286,8 +258,6 @@ export class InteractionCuboid {
       const light = illumination * breath * (1 + speedGlow * 0.35);
       entry.node.material.opacity = 0.9 * light * opacity;
       entry.node.scale.setScalar(0.72 + light * 0.45);
-      entry.halo.material.opacity = 0.55 * light * opacity;
-      entry.halo.scale.setScalar(0.12 + light * 0.18);
     }
 
     this.pinchSprite.visible = this.pinchActive && this.visibleCurrent > 0.05;
@@ -308,13 +278,10 @@ export class InteractionCuboid {
   dispose() {
     this.segmentGeometry.dispose();
     this.edgeMaterial.dispose();
-    this.interior.geometry.dispose();
-    this.interiorMaterial.dispose();
     this.nodeMaterial.dispose();
     for (const entry of this.nodes) {
       entry.node.geometry.dispose();
       entry.node.material.dispose();
-      entry.halo.material.dispose();
     }
     this.haloMaterial.dispose();
     this.pinchSprite.material.dispose();

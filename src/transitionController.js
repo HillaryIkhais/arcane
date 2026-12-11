@@ -176,9 +176,15 @@ export class TransitionController {
 
   update(delta) {
     if (this.frozen || !Number.isFinite(delta) || delta <= 0) return;
+    // A stalled tab must not teleport through a whole phase: with 0.3–0.34 s
+    // phases, a single 300 ms frame used to skip the entire dissolve and dump
+    // every particle at full opacity in one frame. Advance at most 120 ms per
+    // update; normal 60 fps frames are unaffected and slow frames still move
+    // in real time instead of jumping.
+    const step = Math.min(delta, 0.12);
 
     if (this.phase === TRANSITION_PHASES.DISSOLVING) {
-      this.elapsed += delta;
+      this.elapsed += step;
       // A fist seen mid-erosion starts the handoff after ~65% of the dissolve;
       // the object controller keeps the remaining erosion visible in the
       // energy-cloud phase, so no dead time is added.
@@ -195,7 +201,7 @@ export class TransitionController {
     }
 
     if (this.phase === TRANSITION_PHASES.ENERGY_CLOUD) {
-      this.elapsed += delta;
+      this.elapsed += step;
       const ready = this.elapsed >= this.energyFlowDuration;
       if (ready && (this.queuedMaterialize || this.autoMaterialize)) {
         // The object controller owns identity selection. Delegating here keeps
@@ -212,7 +218,7 @@ export class TransitionController {
     }
 
     if (this.phase === TRANSITION_PHASES.WAITING_FOR_NEXT) {
-      this.elapsed += delta;
+      this.elapsed += step;
       if (this.autoMaterialize) {
         const accepted = this.onMaterializeRequest?.(this.direction);
         if (!accepted) {
@@ -224,7 +230,7 @@ export class TransitionController {
     }
 
     if (this.phase === TRANSITION_PHASES.MATERIALIZING) {
-      this.elapsed += delta;
+      this.elapsed += step;
       if (this.elapsed >= this.materializeDuration) {
         this.setPhase(TRANSITION_PHASES.SETTLING);
       }
@@ -232,7 +238,7 @@ export class TransitionController {
     }
 
     if (this.phase === TRANSITION_PHASES.SETTLING) {
-      this.elapsed += delta;
+      this.elapsed += step;
       if (this.elapsed >= this.settleDuration) {
         this.setPhase(TRANSITION_PHASES.ACTIVE);
         this.autoMaterialize = false;

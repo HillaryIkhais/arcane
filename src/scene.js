@@ -80,9 +80,9 @@ export class ARScene {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, window.innerHeight),
-      settings.bloomStrength ?? 0.36,
-      0.38,
-      0.82,
+      settings.bloomStrength ?? 0.22,
+      settings.bloomRadius ?? 0.25,
+      settings.bloomThreshold ?? 1.0,
     );
     this.bloom.blendMaterial.blending = THREE.CustomBlending;
     this.bloom.blendMaterial.blendEquation = THREE.AddEquation;
@@ -95,11 +95,15 @@ export class ARScene {
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
 
+    this.bloomAllowed = true;
+    this.qualityBloomEnabled = true;
     this.resize();
   }
 
   createLighting() {
-    const hemisphere = new THREE.HemisphereLight(0xd7e9ec, 0x14110c, 1.05);
+    // Neutral studio fill: a cyan sky light used to tint the white swan and
+    // the snow-white Snoopy. The reference lighting keeps whites white.
+    const hemisphere = new THREE.HemisphereLight(0xe9eef0, 0x14110c, 1.0);
     this.scene.add(hemisphere);
 
     const key = new THREE.DirectionalLight(0xfff2da, 2.2);
@@ -118,11 +122,11 @@ export class ARScene {
     this.scene.add(key);
     this.keyLight = key;
 
-    const rim = new THREE.DirectionalLight(0x9ad6ff, 1.15);
+    const rim = new THREE.DirectionalLight(0xdfe9f2, 0.7);
     rim.position.set(4, -1, 3);
     this.scene.add(rim);
 
-    const aura = new THREE.PointLight(0xffc477, 1.05, 7, 2);
+    const aura = new THREE.PointLight(0xffe9cf, 1.05, 7, 2);
     aura.position.set(0, 0.2, 1.8);
     this.scene.add(aura);
     this.auraLight = aura;
@@ -163,7 +167,8 @@ export class ARScene {
     this.qualityLevel = quality.name.toLowerCase();
     this.pixelRatioCap = quality.pixelRatioCap;
 
-    this.bloom.enabled = quality.bloomEnabled;
+    this.qualityBloomEnabled = quality.bloomEnabled;
+    this.bloom.enabled = this.bloomAllowed && this.qualityBloomEnabled;
     this.bloom.strength = quality.bloomStrength;
 
     this.shadowsEnabled = quality.shadows;
@@ -176,6 +181,69 @@ export class ARScene {
     }
     this.ambientField.setDensity(quality.ambientDensity);
     this.resize();
+  }
+
+  /** Precompile every loaded material so a first reveal never stalls. */
+  async compile() {
+    try {
+      if (this.renderer.compileAsync) {
+        await this.renderer.compileAsync(this.scene, this.camera);
+      } else {
+        this.renderer.compile(this.scene, this.camera);
+      }
+    } catch {
+      // A precompile miss only costs a first-use stall; never block startup.
+    }
+  }
+
+  /**
+   * Draw every loaded form once into a tiny offscreen target during loading.
+   *
+   * Precompiling shaders is not enough: the first time a model is actually
+   * drawn, three uploads its geometries and textures and builds mipmaps. For
+   * the flower bouquet that is close to a second of main-thread work, which
+   * used to land in the middle of the fist→materialize handoff as a frozen
+   * frame. Uploading here moves that cost behind the loading screen.
+   */
+  warmup(items) {
+    const list = [...items].filter((item) => item?.root);
+    if (!list.length) return;
+    const previousTarget = this.renderer.getRenderTarget();
+    const target = new THREE.WebGLRenderTarget(8, 8);
+    const previousVisibility = list.map((item) => ({
+      anchor: item.anchor.visible,
+      root: item.root.visible,
+    }));
+    try {
+      this.renderer.setRenderTarget(target);
+      for (const item of list) {
+        item.anchor.visible = true;
+        item.root.visible = true;
+        this.renderer.render(this.scene, this.camera);
+      }
+    } catch {
+      // Warmup is best-effort; a miss only costs a first-use stall.
+    } finally {
+      list.forEach((item, index) => {
+        item.anchor.visible = previousVisibility[index].anchor;
+        item.root.visible = previousVisibility[index].root;
+      });
+      this.renderer.setRenderTarget(previousTarget);
+      target.dispose();
+    }
+  }
+
+  /**
+   * Bloom is a settled-state grade, not a transition effect. During a dissolve
+   * the object-derived cloud is large and bright enough that the deep bloom
+   * mips spread it into a full-screen white rectangle; suppress bloom until
+   * the form has landed. Adaptive quality still gates it independently.
+   */
+  setBloomAllowed(allowed) {
+    const next = Boolean(allowed);
+    if (next === this.bloomAllowed) return;
+    this.bloomAllowed = next;
+    this.bloom.enabled = next && this.qualityBloomEnabled;
   }
 
   screenToWorld(screenX, screenY, z = 0) {
@@ -215,7 +283,10 @@ export class ARScene {
   }
 
   setAuraColor(color, intensity = 1) {
-    this.auraLight.color.set(color);
+    // 18% personality tint over a warm studio key. A fully saturated aura
+    // light turned the white swan cyan and the white Snoopy blue; the accent
+    // should be a hint, not a colour replacement.
+    this.auraLight.color.setHex(0xffe9cf).lerp(new THREE.Color(color), 0.18);
     this.auraLight.intensity = 0.8 * intensity;
   }
 

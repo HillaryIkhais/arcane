@@ -42,15 +42,18 @@ export const SETTINGS = Object.freeze({
   trackingGraceMs: 320,
   idleTimeoutMs: 4200,
   // Signature transition timing (seconds). Gestures stay live throughout.
-  // The whole dissolve → cloud → materialize → settle arc lands at ~1.07 s,
-  // inside the 0.7–1.2 s the reference uses, with the phases overlapping.
-  disintegrateDuration: 0.45,
+  // Dissolve 300 ms, materialize 340 ms, whole arc 780 ms — inside the
+  // reference's 500–900 ms, with the incoming form starting before the
+  // outgoing one is fully gone.
+  disintegrateDuration: 0.3,
   energyFlowDuration: 0.1,
-  materializeDuration: 0.4,
-  settleDuration: 0.12,
+  materializeDuration: 0.34,
+  settleDuration: 0.08,
   holdDuration: 0,
-  bloomStrength: 0.36,
-  particleCount: 20000,
+  bloomStrength: 0.22,
+  bloomRadius: 0.25,
+  bloomThreshold: 1.0,
+  particleCount: 12000,
   minObjectScale: 0.58,
   maxObjectScale: 1.72,
   defaultObjectScale: 1,
@@ -95,9 +98,11 @@ export const HAND_SCALE = Object.freeze({
   bankGain: -0.02,
   bankLimit: 0.14,
   // Interaction volume, in hand lengths (reference ≈ 0.42 frame wide).
-  cuboidWidthMul: 2.2,
-  cuboidHeightMul: 1.9,
-  cuboidDepthMul: 1.3,
+  // Slightly tighter than before so the forms fill the volume the way the
+  // reference composition does, instead of floating in empty margins.
+  cuboidWidthMul: 2.0,
+  cuboidHeightMul: 1.85,
+  cuboidDepthMul: 1.35,
   // The box sits up-right of the thumb contact so the hand reads at its
   // lower-left edge, matching the reference composition. y = 0.42 is the
   // reference frame's thumb→box-center vertical drop (0.43 HL): it puts the
@@ -172,7 +177,7 @@ export const OBJECT_DEFINITIONS = Object.freeze([
     personality: 'swan',
     targetSize: 1.35,
     measure: 'y',
-    sizeRatio: 1.3,
+    sizeRatio: 1.35,
     spanMultiplier: 1,
     anchorNorm: Object.freeze({ x: 0.5, y: 0.2, z: 0.5 }),
     contactOffset: Object.freeze({ x: 0.7, y: 0.12, z: 0 }),
@@ -188,7 +193,7 @@ export const OBJECT_DEFINITIONS = Object.freeze([
     targetSize: 1.2,
     restricted: true,
     measure: 'y',
-    sizeRatio: 0.95,
+    sizeRatio: 1.28,
     spanMultiplier: 1.1,
     anchorNorm: Object.freeze({ x: 0.5, y: 0.05, z: 0.5 }),
     contactOffset: Object.freeze({ x: 0.7, y: 0.08, z: 0 }),
@@ -203,7 +208,7 @@ export const OBJECT_DEFINITIONS = Object.freeze([
     personality: 'flowers',
     targetSize: 1.5,
     measure: 'y',
-    sizeRatio: 1.28,
+    sizeRatio: 1.5,
     spanMultiplier: 0.9,
     anchorNorm: Object.freeze({ x: 0.5, y: 0.05, z: 0.5 }),
     contactOffset: Object.freeze({ x: 0.7, y: -0.05, z: 0 }),
@@ -218,7 +223,7 @@ export const OBJECT_DEFINITIONS = Object.freeze([
     personality: 'dragon',
     targetSize: 1.3,
     measure: 'x',
-    sizeRatio: 1.4,
+    sizeRatio: 1.5,
     spanMultiplier: 1.15,
     anchorNorm: Object.freeze({ x: 0.5, y: 0.3, z: 0.5 }),
     contactOffset: Object.freeze({ x: 0.7, y: 0.3, z: 0 }),

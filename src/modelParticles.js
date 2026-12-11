@@ -493,14 +493,14 @@ const LAYER_SHAPES = Object.freeze({
 });
 
 const LAYER_DEFS = Object.freeze([
-  Object.freeze({ name: 'micro', ratio: 0.7, blending: THREE.AdditiveBlending, glow: 0.95, opacity: 0.82 }),
-  Object.freeze({ name: 'medium', ratio: 0.25, blending: THREE.NormalBlending, glow: 0.88, opacity: 1 }),
-  Object.freeze({ name: 'signature', ratio: 0.05, blending: THREE.AdditiveBlending, glow: 1.12, opacity: 0.95 }),
+  Object.freeze({ name: 'micro', ratio: 0.35, blending: THREE.NormalBlending, glow: 0.9, opacity: 0.7 }),
+  Object.freeze({ name: 'medium', ratio: 0.6, blending: THREE.NormalBlending, glow: 0.9, opacity: 0.85 }),
+  Object.freeze({ name: 'signature', ratio: 0.05, blending: THREE.AdditiveBlending, glow: 0.6, opacity: 0.35 }),
 ]);
 
 function layerForIndex(index) {
   const slot = index % 20;
-  if (slot < 14) return 0;
+  if (slot < 7) return 0;
   if (slot < 19) return 1;
   return 2;
 }
@@ -569,8 +569,12 @@ export class ParticleTransitionController {
       const randomValue = this.random();
       this.seeds[i] = randomValue * Math.PI * 2;
       const layer = this.layerOf[i];
-      const base = layer === 0 ? 0.011 : layer === 1 ? 0.028 : 0.052;
-      const range = layer === 0 ? 0.012 : layer === 1 ? 0.026 : 0.032;
+      // World-unit stamp radii. The reference dissolve is soft, visible
+      // pieces of the form's own surface, not dust: at 5 world units of depth
+      // a 0.05 stamp covers ~8 px, and the three families grade from micro
+      // grain to signature fragments.
+      const base = layer === 0 ? 0.02 : layer === 1 ? 0.05 : 0.09;
+      const range = layer === 0 ? 0.02 : layer === 1 ? 0.045 : 0.06;
       this.baseSizes[i] = base + randomValue * range;
     }
 
@@ -784,7 +788,7 @@ export class ParticleTransitionController {
     const clamped = clamp01(progress);
     const dynamics = this.dynamics;
     const radius = this.radius;
-    const dissolve = smoothstep(0.15, 1, clamped);
+    const dissolve = smoothstep(0, 0.8, clamped);
     const eased = mode === 'disintegrate'
       ? dissolve
       : clamped < 0.5
@@ -829,7 +833,7 @@ export class ParticleTransitionController {
       let sizeScale = 1;
 
       const release = mode === 'disintegrate'
-        ? smoothstep(threshold, threshold + 0.12, dissolve)
+        ? smoothstep(threshold * 0.9, threshold * 0.9 + 0.1, dissolve)
         : 1;
       if (release <= 0.001) {
         const shimmer = Math.sin(elapsed * 7 + seed) * 0.5 + 0.5;
@@ -851,7 +855,6 @@ export class ParticleTransitionController {
       const dx = x - centerX;
       const dy = y - centerY;
       const dz = z - centerZ;
-      const distance = Math.max(0.001, Math.hypot(dx, dy, dz));
       const tx = axisY * dz - axisZ * dy;
       const ty = axisZ * dx - axisX * dz;
       const tz = axisX * dy - axisY * dx;
@@ -882,38 +885,39 @@ export class ParticleTransitionController {
         r = r * (1 - tint) + accent.r * tint;
         g = g * (1 - tint) + accent.g * tint;
         b = b * (1 - tint) + accent.b * tint;
-        alpha = release * (0.7 + 0.3 * ((seed * 0.318) % 1));
+        alpha = release * (0.45 + 0.28 * ((seed * 0.318) % 1));
         sizeScale = 0.85 + release * 0.24;
       } else if (mode === 'flow' || mode === 'hold') {
-        const orbit = radius * dynamics.orbit * (0.65 + ((seed * 0.212) % 1) * 0.7);
-        const radialError = distance - orbit;
-        const attraction = -radialError * 1.15;
-        const swirlStrength = dynamics.swirl * 0.85;
-        ax = (dx / distance) * attraction + (tx / tangentLength) * swirlStrength + curlX * dynamics.curl * 1.4;
-        ay = (dy / distance) * attraction + (ty / tangentLength) * swirlStrength + curlY * dynamics.curl * 1.1;
-        az = (dz / distance) * attraction + (tz / tangentLength) * swirlStrength + curlZ * dynamics.curl * 1.2;
-        damping = 1.35;
-        speedLimit = radius * 0.75;
+        // Keep the cloud's own silhouette. A fixed orbit radius pulled every
+        // particle onto a small sphere and turned the swan into a featureless
+        // cotton ball between dissolve and materialize; the reference cloud
+        // holds the form it came from. Only a restrained tangential drift and
+        // curl act here, with the outer clamp below keeping it cohesive.
+        ax = (tx / tangentLength) * dynamics.swirl * 0.22 + curlX * dynamics.curl * 0.32;
+        ay = (ty / tangentLength) * dynamics.swirl * 0.18 + curlY * dynamics.curl * 0.3;
+        az = (tz / tangentLength) * dynamics.swirl * 0.22 + curlZ * dynamics.curl * 0.34;
+        damping = 2.4;
+        speedLimit = radius * 0.32;
         const pulse = Math.sin(elapsed * 2.4 + seed) * 0.5 + 0.5;
-        const tint = 0.18 + pulse * 0.08;
+        const tint = 0.12 + pulse * 0.06;
         r = r * (1 - tint) + accent.r * tint;
         g = g * (1 - tint) + accent.g * tint;
         b = b * (1 - tint) + accent.b * tint;
-        alpha = 0.64 + pulse * 0.22;
-        sizeScale = 1 + pulse * 0.12;
+        alpha = 0.5 + pulse * 0.1;
+        sizeScale = 1 + pulse * 0.1;
       } else {
         const txPos = this.targetPositions[o];
         const tyPos = this.targetPositions[o + 1];
         const tzPos = this.targetPositions[o + 2];
         const converge = mode === 'materialize'
-          ? smoothstep(0.04, 0.9, eased)
+          ? smoothstep(0.02, 0.6, eased)
           : 1;
-        const attraction = mode === 'materialize' ? 3.2 + converge * 6.5 : 12;
+        const attraction = mode === 'materialize' ? 6.5 + converge * 8 : 12;
         const swirlStrength = dynamics.swirl * (1 - converge) * 0.45;
         ax = (txPos - x) * attraction + (tx / tangentLength) * swirlStrength + curlX * dynamics.curl * (1 - converge);
         ay = (tyPos - y) * attraction + (ty / tangentLength) * swirlStrength + curlY * dynamics.curl * (1 - converge);
         az = (tzPos - z) * attraction + (tz / tangentLength) * swirlStrength + curlZ * dynamics.curl * (1 - converge);
-        damping = mode === 'materialize' ? 2.2 + converge * 4 : 8;
+        damping = mode === 'materialize' ? 1.8 + converge * 4 : 8;
         speedLimit = radius * (1.6 - converge * 0.8);
         const targetMix = mode === 'materialize' ? smoothstep(0.08, 0.86, converge) : 1;
         const carry = 1 - targetMix;
@@ -922,10 +926,15 @@ export class ParticleTransitionController {
         b = this.targetColors[o + 2] * targetMix + (b * 0.78 + accent.b * 0.22) * carry;
         const delay = (1 - this.revealRank[i]) * 0.3;
         const reveal = smoothstep(delay, delay + 0.32, converge);
+        // Faint while the particles are still in transit, then resolve into
+        // the incoming surface. A high early alpha read as a solid cotton
+        // ball instead of a form assembling.
         alpha = mode === 'materialize'
-          ? 0.18 + reveal * 0.78
+          ? 0.05 + reveal * 0.4
           : 1 - eased;
-        sizeScale = mode === 'materialize' ? 1.1 - converge * 0.22 : 0.9 - eased * 0.3;
+        // Smaller stamps while assembling keep the incoming surface readable
+        // instead of burying it under a white particle mass.
+        sizeScale = mode === 'materialize' ? 0.8 - converge * 0.18 : 0.9 - eased * 0.3;
       }
 
       if (dt > 0) {

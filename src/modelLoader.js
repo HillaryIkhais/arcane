@@ -230,7 +230,7 @@ if (arcaneField < uDissolveAmount) discard;`,
         '#include <tonemapping_fragment>',
         `float arcaneEdge = 1.0 - smoothstep(0.0, uDissolveEdge, arcaneField - uDissolveAmount);
 float arcaneShimmerWave = sin(vDissolvePosition.y * 18.0 - uDissolveTime * 5.0 + uDissolveSeed) * 0.5 + 0.5;
-gl_FragColor.rgb += uDissolveColor * (arcaneEdge * 0.72 + uDissolveShimmer * arcaneShimmerWave * 0.16);
+gl_FragColor.rgb += uDissolveColor * (arcaneEdge * 0.4 + uDissolveShimmer * arcaneShimmerWave * 0.1);
 #include <tonemapping_fragment>`,
       );
   };
@@ -250,7 +250,13 @@ export function makeFadeable(root) {
     const clones = originals.map((original) => {
       if (!materialMap.has(original.uuid)) {
         const clone = original.clone();
-        clone.transparent = true;
+        // Keep the imported render pass opaque unless the asset itself is
+        // transparent. Forcing transparent = true puts every mesh (the swan
+        // has 133) into the back-to-front blended pass with no opaque depth
+        // pass, which produces the ghostly overlap this scene must not show.
+        // setModelOpacity flips this only while a fade is actually running.
+        clone.userData.baseTransparent = original.transparent ?? false;
+        clone.transparent = clone.userData.baseTransparent;
         clone.userData.baseOpacity = original.opacity ?? 1;
         clone.opacity = clone.userData.baseOpacity;
         installDissolve(clone, uniforms);
@@ -270,6 +276,10 @@ export function setModelOpacity(root, opacity) {
   const materials = root.userData.materials ?? [];
   for (const material of materials) {
     material.opacity = (material.userData.baseOpacity ?? 1) * opacity;
+    // Blend only while the form is actually fading. The mesh dissolve itself
+    // is a shader discard, so it needs no transparent pass at opacity 1.
+    const needsBlend = material.userData.baseTransparent || material.opacity < 0.999;
+    if (material.transparent !== needsBlend) material.transparent = needsBlend;
   }
 }
 

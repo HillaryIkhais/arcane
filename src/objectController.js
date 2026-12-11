@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { HAND_SCALE, INTERACTION, nextObjectId, OBJECT_DEFINITIONS } from './config.js';
-import { createAuraSprite } from './effects.js';
 import { AnimationController } from './animationController.js';
 import { applyAnchor, disposeObject, setModelDissolve, setModelOpacity } from './modelLoader.js';
 import { buildCorrespondence, sampleModelSurface, ParticleTransitionController } from './modelParticles.js';
@@ -233,11 +232,10 @@ export class ObjectController {
     floatRoot.name = `${definition.id}-float-root`;
     floatRoot.add(loaded.root);
 
-    const aura = createAuraSprite(definition.aura, this.scene.glowTexture);
-    // Sit the glow on the model's visual centre, which now sits above the
-    // contact point instead of coinciding with the anchor origin.
-    aura.position.set(center.x, center.y, -0.25);
-    anchor.add(aura);
+    // No per-object aura sprite. A large additive disc under the form is what
+    // crossed the bloom threshold together with the transition particles and
+    // turned the dissolve into a full-screen white fog. The forms stay lit by
+    // the scene lights only; the reference has no glow halo either.
     anchor.add(floatRoot);
 
     const item = {
@@ -247,9 +245,12 @@ export class ObjectController {
       floatRoot,
       root: loaded.root,
       fadeRoot: loaded.root,
-      aura,
       animations: loaded.animations,
       personality: definition.personality,
+      // Same material read as the form, never a neon accent. A fully
+      // saturated aura edge turned every erosion hole into an electric cyan
+      // rim on the white swan.
+      dissolveColor: new THREE.Color(definition.aura).lerp(new THREE.Color(0xfff1e6), 0.75),
       opacity: 0,
       targetOpacity: 0,
       entrance: 0,
@@ -500,12 +501,9 @@ export class ObjectController {
     }
 
     if (phase === TRANSITION_PHASES.ENERGY_CLOUD) {
-      this.scene.ambientField.emitRipple(item.anchor.position, item.definition.aura, {
-        radius: 0.9,
-        duration: 1.1,
-        strength: 0.2,
-        horizontal: false,
-      });
+      // No ripple ring here. The reference transition is the form's own
+      // material, not an expanding UI circle; a detached teal ring also bled
+      // outside the cube for the whole materialize phase.
       item.opacity = 0;
       item.targetOpacity = 0;
       this.cloud.beginFlow();
@@ -623,10 +621,18 @@ export class ObjectController {
       // progressively removes real fragments in sync with particle release.
       let dissolveAmount = -0.2;
       let shimmer = 0;
-      let dissolveColor = item.definition.aura;
+      let dissolveColor = item.dissolveColor ?? item.definition.aura;
       if (isSelected && phase === TRANSITION_PHASES.DISSOLVING) {
-        item.opacity = 1;
-        dissolveAmount = -0.2 + THREE.MathUtils.smoothstep(progress, 0.15, 1) * 1.25;
+        // Erosion alone revealed the model's own white backfaces through every
+        // hole, so the silhouette looked untouched. Fading the mesh in step
+        // with the erosion front lets the surface genuinely give way to the
+        // particle cloud.
+        item.opacity = Math.max(0, 1 - progress * 1.2);
+        // Erosion starts on the first frame and is roughly half done by the
+        // first third. A smoothstep ramp left the form visually intact until
+        // 50% progress, which read as a no-op; the reference starts shedding
+        // surface immediately.
+        dissolveAmount = -0.2 + Math.pow(progress, 0.5) * 1.6;
         shimmer = 1 - THREE.MathUtils.smoothstep(progress, 0, 0.24);
         this._partialDissolve = dissolveAmount;
       } else if (
@@ -643,8 +649,10 @@ export class ObjectController {
       } else if (isSelected && phase === TRANSITION_PHASES.MATERIALIZING) {
         // Reverse erosion follows the converging particles; opacity only
         // completes the last few percent once the surface has resolved.
-        dissolveAmount = 1.25 - THREE.MathUtils.smoothstep(progress, 0.28, 0.94) * 1.4;
-        item.opacity = THREE.MathUtils.smoothstep(progress, 0.42, 0.99);
+        dissolveAmount = 1.25 - Math.pow(progress, 0.55) * 1.5;
+        // The incoming surface must be visible before the particle cloud has
+        // fully resolved; otherwise the mid-transition frame is a white blob.
+        item.opacity = THREE.MathUtils.smoothstep(progress, 0.05, 0.72);
         shimmer = (1 - THREE.MathUtils.smoothstep(progress, 0, 0.3)) * 0.35;
         dissolveColor = this.items.get(this.transitionTargetId ?? this.selectedId)?.definition.aura ?? dissolveColor;
       } else if (isSelected && phase === TRANSITION_PHASES.SETTLING) {
@@ -784,9 +792,6 @@ export class ObjectController {
         velocity: item.velocity,
         wallDelta,
       });
-      item.aura.material.opacity = item.opacity * (0.11 + Math.sin(elapsed * 1.8) * 0.018);
-      item.aura.scale.setScalar(2.2 + Math.sin(elapsed * 1.1) * 0.08);
-      item.aura.material.color.set(item.definition.aura);
     }
 
     // The primary hand anchor subtly steers the field, expressed in the same
@@ -890,7 +895,6 @@ export class ObjectController {
     this.transitionGroup.removeFromParent();
     for (const item of this.items.values()) {
       disposeObject(item.fadeRoot);
-      item.aura.material.dispose();
       item.animationController.dispose();
     }
     this.items.clear();
