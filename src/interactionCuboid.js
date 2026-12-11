@@ -82,6 +82,10 @@ export class InteractionCuboid {
       vertexColors: true,
       transparent: true,
       opacity: 0.72,
+      // The cube is a container outline: like its corner nodes it must never
+      // be depth-occluded by the form inside it. With depth testing on, the
+      // back-left edge vanished behind the object's depth-writing contents.
+      depthTest: false,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });

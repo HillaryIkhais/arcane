@@ -30,6 +30,11 @@ export class GestureInterpreter {
     this.handStates = new Map();
     this.primaryId = null;
     this.controlId = null;
+    // Pinch-to-vanish interaction state (primary hand only). Explicit
+    // lifecycle: ready -> pinched (contact confirmed) -> separating
+    // (latched once separation begins) -> re-armed by the app only when the
+    // object lifecycle completes. Timers never drive this; gestures do.
+    this.pinchInteraction = { state: 'ready', contactFrames: 0, ratio: null };
     this.roleAmbiguous = false;
     this.roleSwapCandidate = null;
     this.controlMemory = {
@@ -51,6 +56,11 @@ export class GestureInterpreter {
     if (!result?.landmarks?.length) {
       this.primaryId = null;
       this.controlId = null;
+      // Losing the primary hand mid-pinch aborts the interaction; a latched
+      // separation stays latched until the app re-arms it.
+      if (this.pinchInteraction.state === 'pinched') {
+        this.pinchInteraction = { state: 'ready', contactFrames: 0, ratio: null };
+      }
       this.roleAmbiguous = false;
       this.roleSwapCandidate = null;
       return this.createSnapshot([], null, null, null, 0, null);
@@ -128,6 +138,7 @@ export class GestureInterpreter {
     }
 
     const controlEventMeta = this.updateControlGesture(control, timestampMs);
+    const pinchEvent = this.updatePinchInteraction(primary);
     return this.createSnapshot(
       hands,
       primary,
@@ -135,6 +146,7 @@ export class GestureInterpreter {
       controlEventMeta?.type ?? null,
       hands.length,
       controlEventMeta,
+      pinchEvent,
     );
   }
 
@@ -373,7 +385,51 @@ export class GestureInterpreter {
     return eventMeta;
   }
 
-  createSnapshot(hands, primary, control, controlEvent, trackingCount, controlEventMeta) {
+  /**
+   * Pinch-to-vanish detector on the PRIMARY hand, using the palm-relative
+   * thumb-tip/index-tip distance (metrics.pinchRatio). Contact needs
+   * pinchVanishConfirmFrames consecutive frames at/below the contact ratio;
+   * the first frame back at/above the release ratio starts separation.
+   * Returns 'pinch-contact', 'pinch-separating', or null (each fires once).
+   */
+  updatePinchInteraction(primary) {
+    const interaction = this.pinchInteraction;
+    if (!primary?.metrics) {
+      interaction.ratio = null;
+      return null;
+    }
+    const ratio = primary.metrics.pinchRatio;
+    const contactRatio = this.settings.pinchVanishContactRatio ?? 0.19;
+    const releaseRatio = this.settings.pinchVanishReleaseRatio ?? 0.26;
+    const confirmFrames = this.settings.pinchVanishConfirmFrames ?? 2;
+    interaction.ratio = ratio;
+
+    if (interaction.state === 'ready') {
+      interaction.contactFrames = ratio <= contactRatio ? interaction.contactFrames + 1 : 0;
+      if (interaction.contactFrames >= confirmFrames) {
+        interaction.state = 'pinched';
+        interaction.contactFrames = 0;
+        return 'pinch-contact';
+      }
+      return null;
+    }
+    if (interaction.state === 'pinched') {
+      if (ratio >= releaseRatio) {
+        interaction.state = 'separating';
+        return 'pinch-separating';
+      }
+      return null;
+    }
+    // 'separating' is latched: jitter cannot restart or reverse the dissolve.
+    return null;
+  }
+
+  /** Re-arm after the object lifecycle completes (called by main.js). */
+  rearmPinchInteraction() {
+    this.pinchInteraction = { state: 'ready', contactFrames: 0, ratio: this.pinchInteraction.ratio };
+  }
+
+  createSnapshot(hands, primary, control, controlEvent, trackingCount, controlEventMeta, pinchEvent = null) {
     const memory = this.controlMemory;
     return {
       hands,
@@ -390,6 +446,9 @@ export class GestureInterpreter {
       missedCount: memory.missedCount,
       pinchActive: Boolean(primary?.pinching),
       pinchPoint: primary?.filteredPinchPoint ?? null,
+      pinchEvent,
+      pinchInteractionState: this.pinchInteraction.state,
+      pinchRatio: primary?.metrics?.pinchRatio ?? null,
       indexAngle: primary?.filteredAngle ?? null,
     };
   }

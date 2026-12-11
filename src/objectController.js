@@ -90,6 +90,11 @@ export class ObjectController {
 
     // Auto-reveal the selected object once it loads while attached/idle.
     this._pendingReveal = false;
+    // Pinch-to-vanish: set on confirmed primary-hand pinch contact. While
+    // active the intact mesh stays hidden and the anchor/scale are frozen;
+    // the cached surface samples drive the subsequent particle dissolve.
+    this.pinchVanishActive = false;
+    this._pinchFrozen = false;
   }
 
   async loadAll() {
@@ -277,6 +282,7 @@ export class ObjectController {
     if (id === this.selectedId) return true;
 
     this.cloud.finish();
+    this._clearPinch();
     this.transition.switchImmediate();
 
     const previous = this.items.get(this.selectedId);
@@ -339,6 +345,98 @@ export class ObjectController {
     return this.transition.requestDissolve({ autoMaterialize, direction, eventMeta });
   }
 
+  get pinchFrozen() {
+    return this._pinchFrozen;
+  }
+
+  /** True when a confirmed pinch may vanish the intact active form now. */
+  canPinchVanish() {
+    const item = this.items.get(this.selectedId);
+    return Boolean(
+      item
+      && !this.pinchVanishActive
+      && this.attached
+      && this.transition.phase === TRANSITION_PHASES.ACTIVE
+      && item.opacity > 0.5,
+    );
+  }
+
+  /**
+   * Stage A: thumb and index met. Hide the intact mesh immediately (no
+   * shrink), freeze anchor/scale, and cache the current surface samples so
+   * Stage B can release fragments from the exact former geometry.
+   */
+  vanishForPinch() {
+    if (!this.canPinchVanish()) return false;
+    const item = this.items.get(this.selectedId);
+    const source = this.selectSampleSet(item) ?? item.sampleSets?.[0];
+    if (source) this.cloud.setSource(source);
+    item.pinchVanished = true;
+    item.opacity = 0;
+    setModelOpacity(item.fadeRoot, 0);
+    item.fadeRoot.visible = false;
+    this.cloud.finish();
+    this.cloud.setVisible(false);
+    this.cloud.hideUnreleased = true;
+    this.pinchVanishActive = true;
+    this._pinchFrozen = true;
+    return true;
+  }
+
+  /**
+   * Stage B: fingers began separating. Release the cached-surface particles
+   * through the existing dissolve FSM (mesh stays hidden throughout); the
+   * cloud then waits for the secondary fist like an open-palm dissolve.
+   */
+  beginPinchDissolve(eventMeta = null) {
+    if (!this.pinchVanishActive) return false;
+    const started = this.startDisintegration({ autoMaterialize: false, eventMeta });
+    if (started) {
+      // Freeze the FSM clock: from here the user's finger separation, not a
+      // timer, drives dissolve progress (see setPinchDissolveProgress).
+      this.transition.debugSeek(TRANSITION_PHASES.DISSOLVING, 0);
+    }
+    return started;
+  }
+
+  /**
+   * Drive the pinch dissolve from live fingertip separation. Progress maps
+   * releaseRatio -> fullRatio; at full separation the FSM is released at
+   * its end so it advances into the energy cloud on the next update.
+   */
+  setPinchDissolveProgress(ratio) {
+    if (!this.pinchVanishActive || this.transition.phase !== TRANSITION_PHASES.DISSOLVING) return;
+    if (!Number.isFinite(ratio)) return;
+    const from = this.settings.pinchVanishReleaseRatio ?? 0.26;
+    const to = this.settings.pinchVanishFullRatio ?? 0.58;
+    const t = THREE.MathUtils.clamp((ratio - from) / Math.max(to - from, 0.001), 0, 1);
+    // Map separation onto the scatter-release field: at the release ratio a
+    // sparse uniform fraction of fragments has shed over the whole former
+    // silhouette; full separation releases all of them. (Particle update
+    // multiplies FSM progress by 1.25 in pinch mode, hence the division.)
+    const dissolveTarget = 0.02 + 0.98 * Math.pow(t, 1.5);
+    const progress = Math.min(1, dissolveTarget / 1.25);
+    if (t >= 1) {
+      this.transition.elapsed = this.transition.disintegrateDuration;
+      this.transition.frozen = false;
+    } else {
+      this.transition.debugSeek(TRANSITION_PHASES.DISSOLVING, progress);
+    }
+  }
+
+  _clearPinch() {
+    this.transition.debugUnfreeze();
+    this.cloud.hideUnreleased = false;
+    this.pinchVanishActive = false;
+    this._pinchFrozen = false;
+    for (const item of this.items.values()) {
+      if (item.pinchVanished) {
+        item.pinchVanished = false;
+        item.fadeRoot.visible = true;
+      }
+    }
+  }
+
   /**
    * Closed fist entry point used by gesture events.
    *
@@ -361,6 +459,7 @@ export class ObjectController {
 
     const previous = this.items.get(this.selectedId);
     const next = this.items.get(nextId);
+    this._clearPinch();
     if (previous) {
       previous.targetOpacity = 0;
       previous.opacity = 0;
@@ -421,6 +520,7 @@ export class ObjectController {
   /** Return to camera idle: hide every form and clear the animation sub-FSM. */
   reset() {
     this.cloud.finish();
+    this._clearPinch();
     this.transition.reset();
     this.selectedId = OBJECT_DEFINITIONS[0].id;
     this.attached = false;
@@ -610,7 +710,7 @@ export class ObjectController {
     const phase = this.transition.phase;
     const progress = this.transition.progress;
 
-    if (selected && (this.attached || phase !== TRANSITION_PHASES.IDLE)) {
+    if (selected && !this._pinchFrozen && (this.attached || phase !== TRANSITION_PHASES.IDLE)) {
       selected.targetWorldPosition.copy(this.targetPosition);
     }
 
@@ -622,7 +722,13 @@ export class ObjectController {
       let dissolveAmount = -0.2;
       let shimmer = 0;
       let dissolveColor = item.dissolveColor ?? item.definition.aura;
-      if (isSelected && phase === TRANSITION_PHASES.DISSOLVING) {
+      if (isSelected && item.pinchVanished && phase === TRANSITION_PHASES.DISSOLVING) {
+        // Pinch dissolve: the intact mesh was already hidden at contact and
+        // stays hidden; only the cached-surface particles are released.
+        item.opacity = 0;
+        dissolveAmount = -0.2 + Math.pow(progress, 0.9) * 1.6;
+        this._partialDissolve = dissolveAmount;
+      } else if (isSelected && phase === TRANSITION_PHASES.DISSOLVING) {
         // Erosion alone revealed the model's own white backfaces through every
         // hole, so the silhouette looked untouched. Fading the mesh in step
         // with the erosion front lets the surface genuinely give way to the
@@ -647,7 +753,7 @@ export class ObjectController {
         const carry = this.transition.earlyHandoff;
         const partial = this._partialDissolve ?? -0.2;
         dissolveAmount = carry ? Math.min(1.25, partial + progress * 0.3) : 1.25;
-        item.opacity = carry ? Math.max(0, 1 - progress * 1.15) : 0;
+        item.opacity = item.pinchVanished ? 0 : carry ? Math.max(0, 1 - progress * 1.15) : 0;
       } else if (isSelected && phase === TRANSITION_PHASES.MATERIALIZING) {
         // Reverse erosion follows the converging particles; opacity only
         // completes the last few percent once the surface has resolved.
@@ -660,6 +766,8 @@ export class ObjectController {
         dissolveColor = this.items.get(this.transitionTargetId ?? this.selectedId)?.definition.aura ?? dissolveColor;
       } else if (isSelected && phase === TRANSITION_PHASES.SETTLING) {
         item.opacity = 1;
+      } else if (item.pinchVanished) {
+        item.opacity = 0;
       } else {
         const opacityLambda = item.targetOpacity > item.opacity ? 7.5 : 4.6;
         item.opacity = damp(item.opacity, item.targetOpacity, opacityLambda, delta);
@@ -693,7 +801,7 @@ export class ObjectController {
           phase === TRANSITION_PHASES.WAITING_FOR_NEXT ||
           phase === TRANSITION_PHASES.MATERIALIZING ||
           phase === TRANSITION_PHASES.SETTLING);
-      item.anchor.visible = transitionVisible || item.opacity > 0.002;
+      item.anchor.visible = transitionVisible || item.opacity > 0.002 || item.pinchVanished;
 
       if (isSelected && (this.attached || transitionVisible)) {
         const previousX = item.worldPosition.x;
@@ -789,7 +897,7 @@ export class ObjectController {
       );
       const currentScale = item.anchor.scale.x || desiredScale;
       const nextScale = damp(currentScale, desiredScale, 8, delta);
-      item.anchor.scale.setScalar(nextScale);
+      if (!(isSelected && this._pinchFrozen)) item.anchor.scale.setScalar(nextScale);
 
       item.animationController.update(elapsed, delta, {
         velocity: item.velocity,
@@ -844,6 +952,8 @@ export class ObjectController {
       targetId: this.transitionTargetId,
       meshDissolve: +this._meshDissolve.toFixed(4),
       particles: this.cloud.getStats(),
+      pinchVanishActive: this.pinchVanishActive,
+      pinchFrozen: this._pinchFrozen,
       precomputed: {
         objects: this.sampleSets.size,
         poseSets: sampleCounts,

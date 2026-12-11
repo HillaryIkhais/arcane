@@ -7,6 +7,18 @@ export const SETTINGS = Object.freeze({
   cameraHeight: 720,
   pinchOnRatio: 0.38,
   pinchOffRatio: 0.56,
+  // Dedicated pinch-to-vanish interaction (primary hand). These are much
+  // tighter than the generic pinch classification above: fingertips must
+  // genuinely meet (<=0.19 palm widths) before the element vanishes, and
+  // separation past 0.26 releases the dissolve. Hysteresis between the two
+  // prevents landmark jitter from toggling the interaction.
+  pinchVanishContactRatio: 0.19,
+  pinchVanishReleaseRatio: 0.26,
+  // Dissolve progress maps separation 0.26 -> 0.58 palm widths: pulling the
+  // fingers apart literally pulls the form apart, at whatever speed the
+  // user separates. Complete separation completes the dissolve.
+  pinchVanishFullRatio: 0.58,
+  pinchVanishConfirmFrames: 2,
   // Two confirmed inference frames at 30 FPS ≈ 67 ms. A deliberate pose
   // change can fire without waiting for a neutral frame or a long cooldown.
   gestureHoldMs: 67,

@@ -67,7 +67,8 @@ There are three distinct stages. The roles are determined by displayed screen po
 | --- | --- | --- | --- |
 | 1. Activate | Primary / viewer-left | Index and thumb extended sideways; middle, ring and pinky curled | Cuboid draws in and the first Swan materializes. No button press. |
 | 2. Place | Primary / viewer-left | Move the hand; spread or close the thumb–index span; bring the hand closer or further | The form hangs off the thumb-tip contact point. Span fine-scales it, apparent hand size depth-scales it, hand direction sets a restrained orientation, and the cuboid tracks the hand at a fixed hand-relative size. |
-| 3. Transform | Secondary / viewer-right | Open palm, then closed fist | Open dissolves only the active object; fist materializes the next one in the fixed sequence. |
+| 3. Transform | Primary / viewer-left | Pinch thumb + index together, then pull them apart | Contact vanishes the intact form instantly (cube unchanged, anchor/scale frozen); the first separation frame releases its cached-surface particles, which dissolve over ~280 ms. Latched — jitter cannot restart it. |
+| 3b. Transform (alt) | Secondary / viewer-right | Open palm, then closed fist | Open palm still dissolves the active object (blocked while a pinch interaction is active); fist materializes the next one in the fixed sequence. |
 
 ### Activation specificity
 
@@ -131,9 +132,10 @@ CAMERA_IDLE → ACTIVATION_DETECTED → ENVIRONMENT_ENTERING
 | Spread/close thumb–index span | Fine-scales the form (continuous, clamped; not pinch selection) |
 | Bring viewer-left hand closer/further | Depth-scales the form 0.8–1.3×; combined with span into a 0.8–1.2× envelope |
 | Point/rotate the index finger | Restrained banking/tilt |
-| Viewer-right open palm | Dissolves the active object |
+| Viewer-right open palm | Dissolves the active object (alternate trigger; suppressed during an active pinch interaction) |
 | Viewer-right closed fist | Materializes the next object |
-| Primary pinch | Ambient field concentration only; not activation or transformation |
+| Primary thumb–index pinch (fingertips meet, ratio ≤ 0.19 palm widths, 2 frames) | Vanishes the intact form immediately; anchor, scale and cube freeze |
+| Primary pull apart (ratio ≥ 0.26) | Releases the cached-surface dissolve; completes in ~280 ms |
 | `Controls` button or `H` | Opens/closes the hidden panel |
 | `←` / `→` | Optional keyboard fallback for object navigation |
 | `F` | Toggle fullscreen |

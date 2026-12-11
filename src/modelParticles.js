@@ -518,6 +518,7 @@ export class ParticleTransitionController {
     this.dynamics = PARTICLE_DYNAMICS.swan;
     this.accent = new THREE.Color(PARTICLE_PALETTES.swan[0]);
     this.mode = 'idle';
+    this.hideUnreleased = false;
     this.hasSource = false;
     this.radius = 1;
     this.density = 1;
@@ -535,6 +536,7 @@ export class ParticleTransitionController {
     this.colors = new Float32Array(count * 3);
     this.velocities = new Float32Array(count * 3);
     this.seeds = new Float32Array(count);
+    this.scatterRanks = new Float32Array(count);
     this.baseSizes = new Float32Array(count);
     this.sizes = new Float32Array(count);
     this.alphas = new Float32Array(count);
@@ -568,6 +570,11 @@ export class ParticleTransitionController {
     for (let i = 0; i < count; i += 1) {
       const randomValue = this.random();
       this.seeds[i] = randomValue * Math.PI * 2;
+      // Uniform scatter rank in [0,1), independent of position: pinch
+      // separation releases this fraction of fragments evenly over the
+      // whole silhouette instead of in noise-field patches.
+      const hash = Math.sin(randomValue * 127.1 + 311.7) * 43758.5453;
+      this.scatterRanks[i] = hash - Math.floor(hash);
       const layer = this.layerOf[i];
       // World-unit stamp radii. The reference dissolve is soft, visible
       // pieces of the form's own surface, not dust: at 5 world units of depth
@@ -788,7 +795,12 @@ export class ParticleTransitionController {
     const clamped = clamp01(progress);
     const dynamics = this.dynamics;
     const radius = this.radius;
-    const dissolve = smoothstep(0, 0.8, clamped);
+    // Pinch dissolve drives progress from finger separation, so map it more
+    // directly onto the release field: the first separation visibly sheds
+    // the low-threshold regions instead of waiting for mid-smoothstep.
+    const dissolve = this.hideUnreleased && mode === 'disintegrate'
+      ? clamp01(clamped * 1.25)
+      : smoothstep(0, 0.8, clamped);
     const eased = mode === 'disintegrate'
       ? dissolve
       : clamped < 0.5
@@ -819,7 +831,7 @@ export class ParticleTransitionController {
       const nx = this.sourceNormals[o];
       const ny = this.sourceNormals[o + 1];
       const nz = this.sourceNormals[o + 2];
-      const threshold = this.sourceThresholds[i];
+      const threshold = this.hideUnreleased ? this.scatterRanks[i] : this.sourceThresholds[i];
       let x = this.positions[o];
       let y = this.positions[o + 1];
       let z = this.positions[o + 2];
@@ -846,7 +858,10 @@ export class ParticleTransitionController {
         this.colors[o] = r;
         this.colors[o + 1] = g;
         this.colors[o + 2] = b;
-        this.alphas[i] = 0.035 + shimmer * 0.045;
+        // Pinch dissolve: unreleased fragments stay invisible until their
+        // turn, so separation reads as sparse emergence from the surface
+        // rather than a complete particle copy of the hidden mesh.
+        this.alphas[i] = this.hideUnreleased ? 0 : 0.035 + shimmer * 0.045;
         this.sizes[i] = this.baseSizes[i] * 0.6;
         this.spins[i] += dt * 0.2;
         continue;
@@ -870,7 +885,8 @@ export class ParticleTransitionController {
       let speedLimit = radius * 1.4;
 
       if (mode === 'disintegrate') {
-        const lift = dynamics.lift * (1 - eased * 0.55) * (0.55 + ((seed * 0.159) % 1));
+        const lift = dynamics.lift * (1 - eased * 0.55) * (0.55 + ((seed * 0.159) % 1))
+          * (this.hideUnreleased ? 1.0 : 1);
         ax = nx * lift + (tx / tangentLength) * dynamics.swirl * 0.12 + curlX * dynamics.curl * release;
         ay = ny * lift + (ty / tangentLength) * dynamics.swirl * 0.12 + curlY * dynamics.curl * release;
         az = nz * lift + (tz / tangentLength) * dynamics.swirl * 0.12 + curlZ * dynamics.curl * release;
@@ -880,6 +896,8 @@ export class ParticleTransitionController {
         damping = 1.9;
         // Compact cloud: particles crawl outward instead of spraying, so the
         // dissolve reads as a dense, wispy puff that stays in the space.
+        // Pinch pull-apart fragments travel further: separation must read as
+        // outward flow between frames, not a re-solidifying core.
         speedLimit = radius * 0.65;
         // Lift the released particles toward a neutral warm white. Their
         // albedo carries the model's own shading, so thin dark features (the
@@ -892,10 +910,16 @@ export class ParticleTransitionController {
         g = g * (1 - tint) + Math.max(accent.g, warm * 0.96) * tint;
         b = b * (1 - tint) + Math.max(accent.b, warm * 0.9) * tint;
         alpha = release * (0.45 + 0.28 * ((seed * 0.318) % 1));
+        // Pinch emergence reads sparse: overlapping stamps at full alpha
+        // saturate into a solid core even when most fragments are unreleased.
+        // Smaller stamps break the core up, and alpha fades as separation
+        // completes so later frames disperse instead of intensifying.
+        if (this.hideUnreleased) alpha *= 0.55 * Math.min(1, 0.22 / (0.08 + eased));
         // Slightly larger stamps keep thin anatomy connected: the swan's
         // neck has few samples, so small stamps left a black gap between the
         // head cluster and the body.
         sizeScale = 1.05 + release * 0.3;
+        if (this.hideUnreleased) sizeScale *= 0.45;
       } else if (mode === 'flow' || mode === 'hold') {
         // Keep the cloud's own silhouette. A fixed orbit radius pulled every
         // particle onto a small sphere and turned the swan into a featureless
@@ -914,6 +938,12 @@ export class ParticleTransitionController {
         b = b * (1 - tint) + accent.b * tint;
         alpha = 0.5 + pulse * 0.1;
         sizeScale = 1 + pulse * 0.1;
+        // Pinch lifecycle continues into the cloud: same reduced stamps and
+        // dimming, so completion does not pop back to full brightness/size.
+        if (this.hideUnreleased) {
+          alpha *= 0.18;
+          sizeScale *= 0.58;
+        }
       } else {
         const txPos = this.targetPositions[o];
         const tyPos = this.targetPositions[o + 1];
@@ -965,7 +995,7 @@ export class ParticleTransitionController {
       // Keep the living field inside the interaction volume — tight enough
       // that the cloud never escapes the box the form occupied.
       const fromCenter = Math.hypot(x - centerX, y - centerY, z - centerZ);
-      const limit = radius * 1.15;
+      const limit = radius * (this.hideUnreleased ? 0.95 : 1.15);
       if (fromCenter > limit) {
         const pull = (fromCenter - limit) / fromCenter;
         x += (centerX - x) * pull;
@@ -999,6 +1029,7 @@ export class ParticleTransitionController {
 
   finish() {
     this.mode = 'idle';
+    this.hideUnreleased = false;
     this.setVisible(false);
     for (const layer of this.layers) layer.material.uniforms.uOpacity.value = 0;
     this.hasSource = false;

@@ -267,6 +267,7 @@ export class ARScene {
     handVelocityVector = null,
     pinchActive = false,
     pinchPoint = null,
+    pinchInteractionActive = false,
     objectPosition = null,
     personality = null,
   } = {}) {
@@ -277,6 +278,7 @@ export class ARScene {
     if (handVelocityVector) state.handVelocityVector.copy(handVelocityVector);
     else state.handVelocityVector.set(0, 0, 0);
     state.pinchActive = Boolean(pinchActive && pinchPoint);
+    state.pinchInteractionActive = Boolean(pinchInteractionActive);
     state.pinchPoint = pinchPoint ? this._pinch.copy(pinchPoint) : null;
     state.objectPosition = objectPosition ? this._object.copy(objectPosition) : null;
     if (personality) state.personality = personality;
@@ -296,7 +298,7 @@ export class ARScene {
 
     this.cuboid.setInteraction({
       velocity: interaction.handVelocity,
-      pinchActive: interaction.pinchActive,
+      pinchActive: interaction.pinchActive && !interaction.pinchInteractionActive,
       pinchPoint: interaction.pinchPoint,
       accent: particleColor,
     });
@@ -312,6 +314,7 @@ export class ARScene {
       handVelocityVector: interaction.handVelocityVector,
       pinchActive: interaction.pinchActive,
       pinchPoint: interaction.pinchPoint,
+      pinchInteractionActive: interaction.pinchInteractionActive,
       objectPosition: interaction.objectPosition,
       cuboidPosition: this.cuboid.group.position,
       cuboidSize: this.cuboidSize,

@@ -140,6 +140,7 @@ const flow = new ExperienceFlow({
     showHint('The Swan takes shape beside your hand', 'initial-materialization', 2600);
   },
   onDeactivate: () => {
+    gestures.rearmPinchInteraction();
     // A sustained primary fist closes the space. The object dissolves in
     // place; the render loop fades the same cuboid instead of rebuilding it.
     app.deactivationStartedAt = performance.now();
@@ -250,6 +251,7 @@ let primaryVisible = false;
 let previousPrimaryVisible = false;
 let handSpeed = 0;
 let pinchActive = false;
+let pinchCandidateActive = false;
 let lastPhase = controller.getTransitionState().phase;
 let handSampleReceivedAt = null;
 
@@ -423,13 +425,19 @@ function applyGestureSnapshot(snapshot) {
       y: THREE.MathUtils.lerp(filtered.y, predicted.y, mix) + (offset.y ?? 0),
       z: point.z ?? 0,
     };
-    targetAnchor.copy(interactionPointToWorld(anchorPoint, anchorPoint.z));
+    // Pinch candidate: fingertip distance already at/below the vanish
+    // contact ratio. Freeze anchor + spatial inputs from this frame so the
+    // closing fingers cannot drag/resize the cube before contact confirms.
+    const pinchCandidate = (primary.metrics?.pinchRatio ?? 1) <= (SETTINGS.pinchVanishContactRatio ?? 0.19)
+      || controller.pinchFrozen;
+    pinchCandidateActive = pinchCandidate;
+    if (!pinchCandidate) targetAnchor.copy(interactionPointToWorld(anchorPoint, anchorPoint.z));
     primaryVisible = true;
     handSampleReceivedAt = performance.now();
 
     // Hand-relative spatial inputs, all measured from the same landmark set.
     const metrics = handMetrics(primary.landmarks);
-    if (metrics) {
+    if (metrics && !pinchCandidate) {
       spatial.metrics = metrics;
       // Opportunistic calibration: if the flow already left CAMERA_IDLE but
       // no baseline was captured yet (hand appeared after activation), take
@@ -443,7 +451,7 @@ function applyGestureSnapshot(snapshot) {
         interactionPointToWorld(point, point.z ?? 0, false));
       if (length) spatial.handLengthWorld = length;
     }
-    spatial.orientation = handOrientation(primary.landmarks, {
+    if (!pinchCandidate) spatial.orientation = handOrientation(primary.landmarks, {
       mirror: app.mirror,
       yawLimit: HAND_SCALE.orientationYawLimit,
       pitchLimit: HAND_SCALE.orientationPitchLimit,
@@ -451,6 +459,7 @@ function applyGestureSnapshot(snapshot) {
     });
   } else {
     primaryVisible = false;
+    pinchCandidateActive = false;
   }
 
   if (app.state === 'live' && !app.previewMode) {
@@ -476,6 +485,31 @@ function applyGestureSnapshot(snapshot) {
     pinchWorld.copy(scene.screenToWorld(pinchScreen.x, pinchScreen.y, 0));
   }
 
+  // Pinch-to-vanish (primary hand): contact hides the intact form at once;
+  // the first separation frame releases its cached-surface particles. The
+  // detector latched these events, so each fires exactly once per pinch.
+  if (snapshot.pinchEvent === 'pinch-contact') {
+    if (controller.vanishForPinch()) {
+      showHint('Vanished — pull thumb and index apart', 'pinch-vanish', 2000);
+    }
+  }
+  if (snapshot.pinchEvent === 'pinch-separating') {
+    const pinchMeta = {
+      frameTimestampMs: snapshot.primary?.frameTimestampMs ?? performance.now(),
+      detectionTimestampMs: performance.now(),
+      inferenceCompletedAtMs: performance.now(),
+      eventAcceptedAtMs: performance.now(),
+    };
+    if (controller.beginPinchDissolve(pinchMeta)) {
+      latencyTracker.gestureDetectedAt = pinchMeta.frameTimestampMs;
+      latencyTracker.pendingEvent = { type: 'pinch-dissolve', gestureAtMs: pinchMeta.frameTimestampMs };
+      showHint('Dissolving…', 'pinch-dissolve', 2000);
+    }
+  }
+  if (controller.pinchVanishActive && snapshot.pinchRatio !== null && snapshot.pinchRatio !== undefined) {
+    controller.setPinchDissolveProgress(snapshot.pinchRatio);
+  }
+
   // TRACKING_LOST, activation and initial materialization never infer a
   // transformation gesture from any hand.
   if (app.state !== 'live' || !flow.gesturesLive || !snapshot.controlEvent) return;
@@ -486,7 +520,8 @@ function applyGestureSnapshot(snapshot) {
   latencyTracker.lastEventMeta = meta;
 
   if (snapshot.controlEvent === 'dissolve') {
-    const accepted = controller.startDisintegration({ eventMeta: meta });
+    const pinchBusy = controller.pinchVanishActive || snapshot.pinchInteractionState === 'pinched';
+    const accepted = !pinchBusy && controller.startDisintegration({ eventMeta: meta });
     if (accepted) {
       latencyTracker.pendingEvent = { type: 'dissolve', gestureAtMs };
     }
@@ -496,13 +531,14 @@ function applyGestureSnapshot(snapshot) {
       accepted ? 2200 : 1600,
     );
   } else if (snapshot.controlEvent === 'materialize') {
-    // A fist seen mid-dissolve must queue, not be discarded.
+    // A fist seen mid-dissolve must queue, not be discarded. Compute the
+    // incoming id BEFORE the switch, or the hint names the following form.
+    const nextId = nextObjectId(controller.getSelectedId(), 1);
     const accepted = controller.requestMaterialization(1, meta);
     if (accepted) {
       latencyTracker.pendingEvent = { type: 'materialize', gestureAtMs };
       latencyTracker.pendingCompleteAt = gestureAtMs;
     }
-    const nextId = nextObjectId(controller.getSelectedId(), 1);
     updateObjectLabel();
     showHint(
       accepted ? `Materializing ${OBJECT_BY_ID.get(nextId)?.shortLabel ?? 'the next form'}` : 'Transition in progress',
@@ -914,8 +950,11 @@ function animate(timestampMs) {
   previousPrimaryAnchor.copy(primaryAnchor);
   previousPrimaryVisible = primaryVisible;
 
+  const pinchFrozen = controller.pinchFrozen;
   // Continuous span/depth scale factors around the activation baselines.
-  if (spatial.metrics && spatial.calibrated) {
+  // Frozen during pinch-to-vanish: the same fingertip motion must not be
+  // read as both span scaling and the pinch interaction.
+  if (!pinchFrozen && spatial.metrics && spatial.calibrated) {
     spatial.spanFactor = spanScaleFactor(
       spatial.metrics.span,
       spatial.baselineSpan,
@@ -936,11 +975,11 @@ function animate(timestampMs) {
       },
     );
   }
-  spatial.scaleFactor = combinedScaleFactor(spatial.spanFactor, spatial.depthFactor, {
+  if (!pinchFrozen) spatial.scaleFactor = combinedScaleFactor(spatial.spanFactor, spatial.depthFactor, {
     min: HAND_SCALE.scaleFactorMin,
     max: HAND_SCALE.scaleFactorMax,
   });
-  controller.setSpatial({
+  if (!pinchFrozen) controller.setSpatial({
     handLengthWorld: spatial.handLengthWorld,
     spanFactor: spatial.spanFactor,
     depthFactor: spatial.depthFactor,
@@ -958,7 +997,7 @@ function animate(timestampMs) {
       HAND_SCALE.bankLimit,
     ),
   };
-  controller.setPose(primaryAnchor, orientation);
+  if (!pinchFrozen) controller.setPose(primaryAnchor, orientation);
   controller.setAttached(visible);
   controller.update(delta, app.elapsed, delta);
   const renderedPhase = controller.transition.phase;
@@ -982,11 +1021,12 @@ function animate(timestampMs) {
   );
   // During exit the same cuboid keeps its last anchor and dimensions while
   // its reveal damps down; it is never recreated or snapped to the centre.
-  scene.setCuboidTarget(cuboidAnchor, visible && !deactivating, dims);
+  if (!pinchFrozen) scene.setCuboidTarget(cuboidAnchor, visible && !deactivating, dims);
 
   const phase = controller.getTransitionState().phase;
   if (phase !== lastPhase) {
     if (phase === 'ACTIVE') {
+      gestures.rearmPinchInteraction();
       updateObjectLabel();
       showHint(`${OBJECT_BY_ID.get(controller.getSelectedId())?.shortLabel ?? 'Form'} ready`, 'object-ready', 1700);
     }
@@ -1000,8 +1040,11 @@ function animate(timestampMs) {
     handPosition: primaryAnchor,
     handVelocity: handSpeed,
     handVelocityVector,
-    pinchActive,
+    // No ambient pinch concentration/ripple once fingertips reach pinch-
+    // candidate range: the interaction owns the gesture from here.
+    pinchActive: pinchActive && !pinchCandidateActive,
     pinchPoint: pinchActive ? pinchWorld : null,
+    pinchInteractionActive: controller.pinchVanishActive,
     objectPosition: selected?.anchor.position ?? null,
     personality: controller.getSelectedId(),
   });

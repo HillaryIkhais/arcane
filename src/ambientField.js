@@ -309,7 +309,11 @@ export class AmbientField {
     const handPosition = context.handPosition;
     const velocityVector = context.handVelocityVector ?? _zero;
     const pinchPoint = context.pinchPoint;
-    const pinchActive = Boolean(context.pinchActive && pinchPoint);
+    // During pinch-to-vanish the fingertips belong to the interaction, not
+    // to the ambient field: no concentration orb and no release ripple
+    // (the true->false flip would otherwise emit exactly that ring).
+    const pinchInteraction = Boolean(context.pinchInteractionActive);
+    const pinchActive = Boolean(context.pinchActive && pinchPoint && !pinchInteraction);
     const objectPosition = context.objectPosition;
     const cuboidPosition = context.cuboidPosition ?? _zero;
     const size = context.cuboidSize ?? DEFAULT_CUBOID_SIZE;
@@ -414,7 +418,7 @@ export class AmbientField {
         });
       }
     } else {
-      if (this.pinchWasActive && pinchPoint) {
+      if (this.pinchWasActive && pinchPoint && !pinchInteraction) {
         this.emitRipple(pinchPoint, this.style.accent, {
           radius: 0.7,
           duration: 0.9,
@@ -450,7 +454,7 @@ export class AmbientField {
     // Breathing ripples: a water circle under the swan, restrained wingbeat
     // rings for the dragon. No permanent glowing lines are left behind.
     const beat = Number.isFinite(context.beat) ? context.beat : 0;
-    if (objectPosition && this.personality === 'swan' && elapsed - this.lastSwanRipple > 2.6) {
+    if (objectPosition && !pinchInteraction && this.personality === 'swan' && elapsed - this.lastSwanRipple > 2.6) {
       this.lastSwanRipple = elapsed;
       _scratch.copy(objectPosition);
       _scratch.y -= 0.36;
@@ -461,7 +465,7 @@ export class AmbientField {
         horizontal: true,
       });
     }
-    if (objectPosition && this.personality === 'dragon' && this.previousBeat < 0 && beat >= 0) {
+    if (objectPosition && !pinchInteraction && this.personality === 'dragon' && this.previousBeat < 0 && beat >= 0) {
       this.beatCount += 1;
       if (this.beatCount % 2 === 0) {
         this.emitRipple(objectPosition, 0xff9a4d, {
