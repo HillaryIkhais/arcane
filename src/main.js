@@ -152,6 +152,9 @@ const flow = new ExperienceFlow({
   },
   onIdle: () => {
     app.deactivationStartedAt = null;
+    // Session reset (incl. prolonged tracking loss): detector, controller
+    // and flow all return to ready together - nothing stays latched.
+    gestures.rearmPinchInteraction();
     controller.setAttached(false);
     controller.reset();
     scene.setCuboidTarget(null, false);
@@ -491,6 +494,10 @@ function applyGestureSnapshot(snapshot) {
   if (snapshot.pinchEvent === 'pinch-contact') {
     if (controller.vanishForPinch()) {
       showHint('Vanished — pull thumb and index apart', 'pinch-vanish', 2000);
+    } else if (!controller.pinchVanishActive) {
+      // Rejected contact (no active form to vanish): re-arm immediately so
+      // the detector never latches for a non-event.
+      gestures.rearmPinchInteraction();
     }
   }
   if (snapshot.pinchEvent === 'pinch-separating') {
@@ -504,6 +511,8 @@ function applyGestureSnapshot(snapshot) {
       latencyTracker.gestureDetectedAt = pinchMeta.frameTimestampMs;
       latencyTracker.pendingEvent = { type: 'pinch-dissolve', gestureAtMs: pinchMeta.frameTimestampMs };
       showHint('Dissolving…', 'pinch-dissolve', 2000);
+    } else if (!controller.pinchVanishActive) {
+      gestures.rearmPinchInteraction();
     }
   }
   if (controller.pinchVanishActive && snapshot.pinchRatio !== null && snapshot.pinchRatio !== undefined) {
@@ -1025,7 +1034,11 @@ function animate(timestampMs) {
 
   const phase = controller.getTransitionState().phase;
   if (phase !== lastPhase) {
-    if (phase === 'ACTIVE') {
+    if (phase === TRANSITION_PHASES.ACTIVE) {
+      // Successful materialization completed: pinch detector re-arms for
+      // the next cycle (this comparison must use the constant - phase
+      // values are lowercase, so a literal 'ACTIVE' never matched and the
+      // detector stayed latched in 'separating' after the first cycle).
       gestures.rearmPinchInteraction();
       updateObjectLabel();
       showHint(`${OBJECT_BY_ID.get(controller.getSelectedId())?.shortLabel ?? 'Form'} ready`, 'object-ready', 1700);

@@ -314,6 +314,15 @@ export class AmbientField {
     // (the true->false flip would otherwise emit exactly that ring).
     const pinchInteraction = Boolean(context.pinchInteractionActive);
     const pinchActive = Boolean(context.pinchActive && pinchPoint && !pinchInteraction);
+    // A ripple emitted just before contact (swan breathing ring, dragon
+    // beat ring, pinch release) must not linger as a stray ring inside the
+    // otherwise empty cube during the vanished hold.
+    if (pinchInteraction) {
+      for (const ripple of this.ripples) {
+        ripple.active = false;
+        ripple.mesh.visible = false;
+      }
+    }
     const objectPosition = context.objectPosition;
     const cuboidPosition = context.cuboidPosition ?? _zero;
     const size = context.cuboidSize ?? DEFAULT_CUBOID_SIZE;

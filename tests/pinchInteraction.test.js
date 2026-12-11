@@ -93,20 +93,80 @@ test('re-arm restores a fresh pinch cycle', () => {
   assert.equal(frame(interpreter, 0.2, 232).pinchEvent, 'pinch-contact');
 });
 
-test('losing the primary hand mid-pinch resets to ready', () => {
+test('brief tracking dropout preserves a confirmed pinch; reacquisition apart separates', () => {
   const interpreter = primedInterpreter();
   frame(interpreter, 0.2, 100);
   assert.equal(frame(interpreter, 0.2, 133).pinchEvent, 'pinch-contact');
+  // Dropout: no landmarks at all. State must survive - the controller has
+  // already hidden the form and is waiting for separation.
   interpreter.process({ landmarks: [], handedness: [] }, 166);
+  assert.equal(interpreter.pinchInteraction.state, 'pinched');
+  interpreter.process({ landmarks: [], handedness: [] }, 199);
+  assert.equal(interpreter.pinchInteraction.state, 'pinched');
+  // Reacquire still pinched: no duplicate contact event.
+  assert.equal(frame(interpreter, 0.15, 232).pinchEvent, null);
+  // Reacquire apart: separation fires from the preserved state.
+  assert.equal(frame(interpreter, 0.5, 265).pinchEvent, 'pinch-separating');
+});
+
+test('tracking dropout during separating keeps the latch until re-arm', () => {
+  const interpreter = primedInterpreter();
+  frame(interpreter, 0.1, 100);
+  frame(interpreter, 0.1, 133);
+  assert.equal(frame(interpreter, 0.5, 166).pinchEvent, 'pinch-separating');
+  interpreter.process({ landmarks: [], handedness: [] }, 199);
+  assert.equal(interpreter.pinchInteraction.state, 'separating');
+  // Session reset path (main.js onIdle / ACTIVE) re-arms cleanly.
+  interpreter.rearmPinchInteraction();
   assert.equal(interpreter.pinchInteraction.state, 'ready');
-  frame(interpreter, 1.0, 199);
-  frame(interpreter, 1.0, 232);
-  assert.equal(frame(interpreter, 0.2, 265).pinchEvent, null);
-  assert.equal(frame(interpreter, 0.2, 298).pinchEvent, 'pinch-contact');
+  assert.equal(frame(interpreter, 0.2, 232).pinchEvent, null);
+  assert.equal(frame(interpreter, 0.2, 265).pinchEvent, 'pinch-contact');
+});
+
+test('repeated pinch cycles stay in sync across re-arms', () => {
+  const interpreter = primedInterpreter();
+  let t = 100;
+  for (let cycle = 0; cycle < 4; cycle += 1) {
+    assert.equal(frame(interpreter, 0.1, t).pinchEvent, 'pinch-contact'); t += 33;
+    assert.equal(frame(interpreter, 0.15, t).pinchEvent, null); t += 33;
+    assert.equal(frame(interpreter, 0.4, t).pinchEvent, 'pinch-separating'); t += 33;
+    assert.equal(frame(interpreter, 0.9, t).pinchEvent, null); t += 33;
+    interpreter.rearmPinchInteraction();
+  }
 });
 
 test('pinch ratio is palm-relative, not screen-relative', () => {
   const interpreter = primedInterpreter();
   const snapshot = frame(interpreter, 0.15, 100);
   assert.ok(Math.abs(snapshot.pinchRatio - 0.15) < 0.02, `ratio=${snapshot.pinchRatio}`);
+});
+
+test('secondary fist still produces a materialize control event while primary holds L', () => {
+  const interpreter = new GestureInterpreter(SETTINGS, { mirror: true });
+  const primary = handAtRatio(1.0);
+  const secondary = handAtRatio(1.0).map((pt) => ({ x: pt.x - 0.25, y: pt.y, z: 0 }));
+  // Curl the secondary hand into a fist: all tips folded toward the palm.
+  const fistTips = { 8: [0.45, 0.62], 12: [0.52, 0.57], 16: [0.6, 0.59], 20: [0.67, 0.62] };
+  for (const [idx, [x, y]] of Object.entries(fistTips)) secondary[Number(idx)] = { x: x - 0.25, y, z: 0 };
+  secondary[6] = { x: 0.44 - 0.25, y: 0.63, z: 0 };
+  // Thumb wraps over the curled fingers (not abducted): prevents the
+  // accidental L-pose classification a spread thumb would trigger.
+  secondary[4] = { x: 0.58 - 0.25, y: 0.6, z: 0 };
+  secondary[3] = { x: 0.5 - 0.25, y: 0.64, z: 0 };
+  secondary[10] = { x: 0.52 - 0.25, y: 0.6, z: 0 };
+  secondary[14] = { x: 0.6 - 0.25, y: 0.62, z: 0 };
+  secondary[18] = { x: 0.67 - 0.25, y: 0.65, z: 0 };
+  const events = [];
+  let snapshot = null;
+  for (let i = 0; i < 5; i += 1) {
+    snapshot = interpreter.process({
+      landmarks: [primary, secondary],
+      handedness: [[{ categoryName: 'Left', score: 0.99 }], [{ categoryName: 'Right', score: 0.99 }]],
+      frameTimestampMs: i * 33,
+      inferenceCompletedAtMs: i * 33,
+    }, i * 33);
+    if (snapshot.controlEvent) events.push(snapshot.controlEvent);
+  }
+  assert.deepEqual(events, ['materialize']);
+  assert.equal(snapshot.primary?.id === snapshot.controlId, false);
 });

@@ -56,11 +56,13 @@ export class GestureInterpreter {
     if (!result?.landmarks?.length) {
       this.primaryId = null;
       this.controlId = null;
-      // Losing the primary hand mid-pinch aborts the interaction; a latched
-      // separation stays latched until the app re-arms it.
-      if (this.pinchInteraction.state === 'pinched') {
-        this.pinchInteraction = { state: 'ready', contactFrames: 0, ratio: null };
-      }
+      // Tracking dropout preserves the pinch lifecycle: the controller may
+      // already have hidden the form (pinched) or latched the dissolve
+      // (separating). Resetting here would strand an invisible frozen
+      // object with no separating event ever to come. Reacquisition resumes
+      // detection from the preserved state; only the app's lifecycle
+      // (ACTIVE phase / session reset) re-arms.
+      this.pinchInteraction.ratio = null;
       this.roleAmbiguous = false;
       this.roleSwapCandidate = null;
       return this.createSnapshot([], null, null, null, 0, null);
