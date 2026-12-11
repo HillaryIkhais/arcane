@@ -87,6 +87,8 @@ export class ObjectController {
     this.transitionTargetId = null;
     this._meshDissolve = -0.2;
     this._anchorLocal = new THREE.Vector3();
+    this._cubeCenterLocal = new THREE.Vector3();
+    this._cubeBounds = null;
 
     // Auto-reveal the selected object once it loads while attached/idle.
     this._pendingReveal = false;
@@ -737,13 +739,29 @@ export class ObjectController {
         // with the erosion front lets the surface genuinely give way to the
         // particle cloud, but the fade lags the first third so thin features
         // (the swan's neck) are still held together while the body opens up.
-        item.opacity = Math.max(0, 1 - Math.pow(progress, 1.5) * 1.1);
-        // Erosion starts on the first frame and is about half done by 35%.
-        // A smoothstep ramp left the form intact until 50% (read as a no-op);
-        // a square-root ramp erased the neck before the body and made 35%
-        // look further along than 70%. A near-linear curve keeps the two
-        // states in order.
-        dissolveAmount = -0.2 + Math.pow(progress, 0.9) * 1.6;
+        // Reference tempo: form loss spread evenly across the whole
+        // dissolve. Erosion begins visibly by ~15% and the mesh trades
+        // place with the particle cloud gradually until ~95% - the old
+        // pow(0.9) amount + concentrated threshold band collapsed the
+        // silhouette between 35-50% in one cliff.
+        // Uniform opacity trade: the whole form (neck/head included) fades
+        // evenly into its particle cloud. Threshold-front erosion alone
+        // severed the neck in one step because the neck sits inside one
+        // noise cell - uniform opacity can never decapitate.
+        // Linear trade: no plateau, no cliff - every 15% of progress the
+        // mesh gives up the same share of form to the particle cloud.
+        // Perceptual fade: perceived solidity drops faster than linear
+        // alpha, so a power curve keeps the visible trade even (mesh
+        // ghosting out gradually while particles take over) instead of
+        // holding solid then vanishing at the tail.
+        item.opacity = Math.pow(Math.max(0, 1 - progress), 1.35);
+        // Spread the erosion front through the measured threshold band
+        // (p10 0.31 / median 0.41 / p90 0.63): a near-linear amount sweep
+        // crosses the whole band in mid-progress and decapitates the form;
+        // this compressed ramp removes a roughly even fraction throughout.
+        // Light erosion only (holes appear late and sparse); opacity above
+        // does the form->smoke trade evenly across the whole dissolve.
+        dissolveAmount = -0.05 + Math.pow(progress, 1.2) * 0.55;
         shimmer = 1 - THREE.MathUtils.smoothstep(progress, 0, 0.24);
         this._partialDissolve = dissolveAmount;
       } else if (
@@ -910,22 +928,40 @@ export class ObjectController {
 
     // The primary hand anchor subtly steers the field, expressed in the same
     // floatRoot space as the precomputed particle positions.
+    this._cubeBounds = null;
     if (selected && (this.attached || transitionPhaseActive(phase))) {
       selected.floatRoot.updateMatrixWorld(true);
       this._anchorLocal.copy(this.targetPosition);
       selected.floatRoot.worldToLocal(this._anchorLocal);
+      // Cube volume in the same local space, so expanding smoke is clamped
+      // to the actual wireframe faces (the cube centre is offset up-right
+      // of the hand contact point, not centred on the object).
+      const offset = HAND_SCALE.cuboidCenterOffset;
+      this._cubeCenterLocal.copy(this.targetPosition);
+      this._cubeCenterLocal.x += offset.x * this.handLengthWorld;
+      this._cubeCenterLocal.y += offset.y * this.handLengthWorld;
+      selected.floatRoot.worldToLocal(this._cubeCenterLocal);
+      const invScale = 1 / Math.max(selected.anchor.scale.x, 0.001);
+      this._cubeBounds = {
+        cx: this._cubeCenterLocal.x,
+        cy: this._cubeCenterLocal.y,
+        cz: this._cubeCenterLocal.z,
+        hx: (HAND_SCALE.cuboidWidthMul * this.handLengthWorld * 0.5) * invScale,
+        hy: (HAND_SCALE.cuboidHeightMul * this.handLengthWorld * 0.5) * invScale,
+        hz: (HAND_SCALE.cuboidDepthMul * this.handLengthWorld * 0.5) * invScale,
+      };
     } else {
       this._anchorLocal.set(0, 0, 0);
     }
 
     if (phase === TRANSITION_PHASES.DISSOLVING) {
-      this.cloud.update('disintegrate', progress, elapsed, wallDelta, this._anchorLocal);
+      this.cloud.update('disintegrate', progress, elapsed, wallDelta, this._anchorLocal, this._cubeBounds);
     } else if (phase === TRANSITION_PHASES.ENERGY_CLOUD) {
-      this.cloud.update('flow', progress, elapsed, wallDelta, this._anchorLocal);
+      this.cloud.update('flow', progress, elapsed, wallDelta, this._anchorLocal, this._cubeBounds);
     } else if (phase === TRANSITION_PHASES.WAITING_FOR_NEXT) {
-      this.cloud.update('hold', 0, elapsed, wallDelta, this._anchorLocal);
+      this.cloud.update('hold', 0, elapsed, wallDelta, this._anchorLocal, this._cubeBounds);
     } else if (phase === TRANSITION_PHASES.MATERIALIZING) {
-      this.cloud.update('materialize', progress, elapsed, wallDelta, this._anchorLocal);
+      this.cloud.update('materialize', progress, elapsed, wallDelta, this._anchorLocal, this._cubeBounds);
     } else if (phase === TRANSITION_PHASES.SETTLING) {
       this.cloud.update('settle', progress, elapsed, wallDelta, this._anchorLocal);
     }

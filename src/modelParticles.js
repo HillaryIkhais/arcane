@@ -471,23 +471,23 @@ const PARTICLE_DYNAMICS = Object.freeze({
 
 const LAYER_SHAPES = Object.freeze({
   swan: Object.freeze({
-    micro: [PARTICLE_SHAPES.mote, PARTICLE_SHAPES.spark],
-    medium: [PARTICLE_SHAPES.feather, PARTICLE_SHAPES.feather, PARTICLE_SHAPES.shard],
+    micro: [PARTICLE_SHAPES.mote, PARTICLE_SHAPES.mote],
+    medium: [PARTICLE_SHAPES.mote, PARTICLE_SHAPES.mote, PARTICLE_SHAPES.feather],
     signature: [PARTICLE_SHAPES.spark, PARTICLE_SHAPES.filament],
   }),
   snoopy: Object.freeze({
     micro: [PARTICLE_SHAPES.mote, PARTICLE_SHAPES.spark],
-    medium: [PARTICLE_SHAPES.shard, PARTICLE_SHAPES.shard, PARTICLE_SHAPES.star],
+    medium: [PARTICLE_SHAPES.mote, PARTICLE_SHAPES.mote, PARTICLE_SHAPES.shard],
     signature: [PARTICLE_SHAPES.paw, PARTICLE_SHAPES.spark],
   }),
   flowers: Object.freeze({
-    micro: [PARTICLE_SHAPES.seed, PARTICLE_SHAPES.mote],
-    medium: [PARTICLE_SHAPES.petal, PARTICLE_SHAPES.leaf, PARTICLE_SHAPES.petal],
+    micro: [PARTICLE_SHAPES.mote, PARTICLE_SHAPES.mote],
+    medium: [PARTICLE_SHAPES.mote, PARTICLE_SHAPES.petal, PARTICLE_SHAPES.mote],
     signature: [PARTICLE_SHAPES.spark, PARTICLE_SHAPES.filament],
   }),
   dragon: Object.freeze({
-    micro: [PARTICLE_SHAPES.ember, PARTICLE_SHAPES.mote],
-    medium: [PARTICLE_SHAPES.scale, PARTICLE_SHAPES.scale, PARTICLE_SHAPES.shard],
+    micro: [PARTICLE_SHAPES.mote, PARTICLE_SHAPES.mote],
+    medium: [PARTICLE_SHAPES.mote, PARTICLE_SHAPES.mote, PARTICLE_SHAPES.scale],
     signature: [PARTICLE_SHAPES.ember, PARTICLE_SHAPES.filament],
   }),
 });
@@ -537,6 +537,9 @@ export class ParticleTransitionController {
     this.velocities = new Float32Array(count * 3);
     this.seeds = new Float32Array(count);
     this.scatterRanks = new Float32Array(count);
+    this.sourceYNorm = new Float32Array(count).fill(0.5);
+    this.thresholdRanks = new Float32Array(count);
+    this.diffuseDirs = new Float32Array(count * 3);
     this.baseSizes = new Float32Array(count);
     this.sizes = new Float32Array(count);
     this.alphas = new Float32Array(count);
@@ -575,6 +578,15 @@ export class ParticleTransitionController {
       // whole silhouette instead of in noise-field patches.
       const hash = Math.sin(randomValue * 127.1 + 311.7) * 43758.5453;
       this.scatterRanks[i] = hash - Math.floor(hash);
+      // Seeded diffusion direction: smoke spreads from the silhouette in
+      // every direction, so dense extremities (beak, feet, wing tips)
+      // blur into the cloud instead of surviving as rigid scaled clumps.
+      const theta = randomValue * Math.PI * 2;
+      const phi = Math.acos(2 * ((randomValue * 997.3) % 1) - 1);
+      const sinPhi = Math.sin(phi);
+      this.diffuseDirs[i * 3] = sinPhi * Math.cos(theta);
+      this.diffuseDirs[i * 3 + 1] = Math.cos(phi);
+      this.diffuseDirs[i * 3 + 2] = sinPhi * Math.sin(theta);
       const layer = this.layerOf[i];
       // World-unit stamp radii. The reference dissolve is soft, visible
       // pieces of the form's own surface, not dust: at 5 world units of depth
@@ -681,6 +693,28 @@ export class ParticleTransitionController {
     if (samples.thresholds) this.sourceThresholds.set(samples.thresholds.subarray(0, count));
     else this.sourceThresholds.fill(0.5);
     this.radius = Math.max(samples.radius ?? 1, 0.2);
+    // Normalized source height (0=lowest sample, 1=highest): bottom
+    // fragments (feet/base) are rank-based extremities even when their
+    // radial distance is unremarkable.
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < count; i += 1) {
+      const y = this.sourcePositions[i * 3 + 1];
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    const spanY = Math.max(maxY - minY, 0.001);
+    for (let i = 0; i < count; i += 1) {
+      this.sourceYNorm[i] = (this.sourcePositions[i * 3 + 1] - minY) / spanY;
+    }
+    // Threshold percentile ranks: releasing by rank spreads the dissolve
+    // uniformly over the whole progress range (no mid-progress cliff from
+    // the concentrated 0.3-0.6 threshold band).
+    const orderByThreshold = Array.from({ length: count }, (_, i) => i)
+      .sort((a, b) => this.sourceThresholds[a] - this.sourceThresholds[b]);
+    for (let rank = 0; rank < count; rank += 1) {
+      this.thresholdRanks[orderByThreshold[rank]] = count > 1 ? rank / (count - 1) : 0;
+    }
     this.hasSource = true;
     return true;
   }
@@ -787,7 +821,7 @@ export class ParticleTransitionController {
     }
   }
 
-  update(mode, progress, elapsed, delta = 1 / 60, anchorLocal = null) {
+  update(mode, progress, elapsed, delta = 1 / 60, anchorLocal = null, cubeBounds = null) {
     if (!this.points.visible || !this.hasSource) return;
     this.mode = mode;
     this.elapsed = elapsed;
@@ -798,8 +832,11 @@ export class ParticleTransitionController {
     // Pinch dissolve drives progress from finger separation, so map it more
     // directly onto the release field: the first separation visibly sheds
     // the low-threshold regions instead of waiting for mid-smoothstep.
-    const dissolve = this.hideUnreleased && mode === 'disintegrate'
-      ? clamp01(clamped * 1.25)
+    // Non-pinch dissolve maps progress near-linearly onto the threshold
+    // field (whose mass sits at 0.3-0.6): a smoothstep(0,0.8) front-loads
+    // that whole band into a mid-progress cliff.
+    const dissolve = mode === 'disintegrate'
+      ? clamp01(clamped * (this.hideUnreleased ? 1.25 : 1.15))
       : smoothstep(0, 0.8, clamped);
     const eased = mode === 'disintegrate'
       ? dissolve
@@ -831,7 +868,7 @@ export class ParticleTransitionController {
       const nx = this.sourceNormals[o];
       const ny = this.sourceNormals[o + 1];
       const nz = this.sourceNormals[o + 2];
-      const threshold = this.hideUnreleased ? this.scatterRanks[i] : this.sourceThresholds[i];
+      const threshold = this.hideUnreleased ? this.scatterRanks[i] : this.thresholdRanks[i];
       let x = this.positions[o];
       let y = this.positions[o + 1];
       let z = this.positions[o + 2];
@@ -886,7 +923,7 @@ export class ParticleTransitionController {
 
       if (mode === 'disintegrate') {
         const lift = dynamics.lift * (1 - eased * 0.55) * (0.55 + ((seed * 0.159) % 1))
-          * (this.hideUnreleased ? 1.0 : 1);
+          * (this.hideUnreleased ? 1.0 : 1.15);
         ax = nx * lift + (tx / tangentLength) * dynamics.swirl * 0.12 + curlX * dynamics.curl * release;
         ay = ny * lift + (ty / tangentLength) * dynamics.swirl * 0.12 + curlY * dynamics.curl * release;
         az = nz * lift + (tz / tangentLength) * dynamics.swirl * 0.12 + curlZ * dynamics.curl * release;
@@ -894,21 +931,43 @@ export class ParticleTransitionController {
         if (this.personality === 'dragon') ay += 0.09;
         if (this.personality === 'flowers') ay -= 0.025;
         damping = 1.9;
-        // Compact cloud: particles crawl outward instead of spraying, so the
-        // dissolve reads as a dense, wispy puff that stays in the space.
-        // Pinch pull-apart fragments travel further: separation must read as
-        // outward flow between frames, not a re-solidifying core.
-        speedLimit = radius * 0.65;
+        // Reference dissolve: the form blooms into soft coloured smoke that
+        // expands to fill the cube (non-pinch). Pinch fragments stay compact
+        // and surface-hugging so separation reads as shedding.
+        speedLimit = radius * (this.hideUnreleased ? 0.65 : 1.8);
+        if (!this.hideUnreleased) {
+          // Spring toward the scaled-up silhouette: the cloud volumerically
+          // expands from the form's own shape (uniform density, fragments
+          // stay in anatomical relationship) instead of accelerating to the
+          // cube faces and plastering against them.
+          const grow = 1 + 0.85 * eased;
+          const spring = 3.2 * eased;
+          const spread = eased * radius * 0.55;
+          ax += (sx * grow + this.diffuseDirs[o] * spread - x) * spring;
+          ay += (sy * grow + this.diffuseDirs[o + 1] * spread - y) * spring;
+          az += (sz * grow + this.diffuseDirs[o + 2] * spread - z) * spring;
+        }
         // Lift the released particles toward a neutral warm white. Their
         // albedo carries the model's own shading, so thin dark features (the
         // swan's neck) dissolved into near-black specks against the black
         // backdrop and the head looked detached. The lift keeps the silhouette
         // continuous without tinting it.
-        const tint = 0.34 + eased * 0.12;
-        const warm = 0.97;
-        r = r * (1 - tint) + Math.max(accent.r, warm) * tint;
-        g = g * (1 - tint) + Math.max(accent.g, warm * 0.96) * tint;
-        b = b * (1 - tint) + Math.max(accent.b, warm * 0.9) * tint;
+        // Smoke keeps the object's own saturated colours (reference: red
+        // dragon -> red smoke, blue butterfly -> blue smoke): non-pinch
+        // particles tint toward the object's accent only, never white.
+        // The pinch path lifts toward warm white for neck legibility.
+        if (this.hideUnreleased) {
+          const tint = 0.34 + eased * 0.12;
+          const warm = 0.97;
+          r = r * (1 - tint) + Math.max(accent.r, warm) * tint;
+          g = g * (1 - tint) + Math.max(accent.g, warm * 0.96) * tint;
+          b = b * (1 - tint) + Math.max(accent.b, warm * 0.9) * tint;
+        } else {
+          const tint = eased * 0.05;
+          r = r * (1 - tint) + accent.r * tint;
+          g = g * (1 - tint) + accent.g * tint;
+          b = b * (1 - tint) + accent.b * tint;
+        }
         alpha = release * (0.45 + 0.28 * ((seed * 0.318) % 1));
         // Pinch emergence reads sparse: overlapping stamps at full alpha
         // saturate into a solid core even when most fragments are unreleased.
@@ -918,8 +977,31 @@ export class ParticleTransitionController {
         // Slightly larger stamps keep thin anatomy connected: the swan's
         // neck has few samples, so small stamps left a black gap between the
         // head cluster and the body.
-        sizeScale = 1.05 + release * 0.3;
-        if (this.hideUnreleased) sizeScale *= 0.45;
+        // Smoke puffs grow as they expand; pinch fragments stay small.
+        // Smoke: large soft stamps at low alpha accumulate into translucent
+        // puffs (aSize ~0.07 world is only ~10px on screen - far too small
+        // to read as smoke, however many there are). Signature sparks stay
+        // comparatively small so they read as embers inside the cloud.
+        sizeScale = this.hideUnreleased
+          ? (1.05 + release * 0.3) * 0.45
+          : (2.4 + eased * 1.8) * (layer === 2 ? 0.25 : 1);
+        if (!this.hideUnreleased) {
+          alpha *= 0.16 * (1 - 0.55 * eased);
+          // Higher fragments (neck/head) carry identity longest: boost them
+          // so the strand remains traceable after the mesh has faded.
+          alpha *= 1 + this.sourceYNorm[i] * 0.9;
+          // Extremity fragments (beak, feet, wing tips) fade into the cloud
+          // instead of surviving as hard chips at the cube corners.
+          const extremity = Math.max(
+            smoothstep(0.55, 0.95, Math.hypot(sx, sy, sz) / radius),
+            smoothstep(0.75, 0.95, 1 - this.sourceYNorm[i]),
+          );
+          alpha *= 1 - extremity * smoothstep(0.3, 0.9, eased) * 0.97;
+          sizeScale *= 1 - extremity * 0.65;
+          // Signature sparks must dissolve INTO the smoke, not persist as
+          // hard detached chunks (beak/feet/wing tips).
+          if (layer === 2) alpha *= 0.35;
+        }
       } else if (mode === 'flow' || mode === 'hold') {
         // Keep the cloud's own silhouette. A fixed orbit radius pulled every
         // particle onto a small sphere and turned the swan into a featureless
@@ -938,6 +1020,17 @@ export class ParticleTransitionController {
         b = b * (1 - tint) + accent.b * tint;
         alpha = 0.5 + pulse * 0.1;
         sizeScale = 1 + pulse * 0.1;
+        if (!this.hideUnreleased) {
+          alpha *= layer === 2 ? 0.04 : 0.10;
+          alpha *= 1 + this.sourceYNorm[i] * 0.9;
+          sizeScale *= layer === 2 ? 0.9 : 3.8;
+          const extremityFlow = Math.max(
+            smoothstep(0.55, 0.95, Math.hypot(sx, sy, sz) / radius),
+            smoothstep(0.75, 0.95, 1 - this.sourceYNorm[i]),
+          );
+          alpha *= 1 - extremityFlow * 0.9;
+          sizeScale *= 1 - extremityFlow * 0.65;
+        }
         // Pinch lifecycle continues into the cloud: same reduced stamps and
         // dimming, so completion does not pop back to full brightness/size.
         if (this.hideUnreleased) {
@@ -992,18 +1085,42 @@ export class ParticleTransitionController {
         z += vz * dt;
       }
 
-      // Keep the living field inside the interaction volume — tight enough
-      // that the cloud never escapes the box the form occupied.
-      const fromCenter = Math.hypot(x - centerX, y - centerY, z - centerZ);
-      const limit = radius * (this.hideUnreleased ? 0.95 : 1.15);
-      if (fromCenter > limit) {
-        const pull = (fromCenter - limit) / fromCenter;
-        x += (centerX - x) * pull;
-        y += (centerY - y) * pull;
-        z += (centerZ - z) * pull;
-        vx *= 0.86;
-        vy *= 0.86;
-        vz *= 0.86;
+      // Keep the living field inside the interaction volume. Pinch fragments
+      // stay on a tight sphere around the former form; smoke fills the cube
+      // volume, so it is clamped per-axis to cube-like proportions instead
+      // (a sphere generous enough to fill the faces spills at the corners).
+      if (this.hideUnreleased) {
+        const fromCenter = Math.hypot(x - centerX, y - centerY, z - centerZ);
+        const limit = radius * 0.95;
+        if (fromCenter > limit) {
+          const pull = (fromCenter - limit) / fromCenter;
+          x += (centerX - x) * pull;
+          y += (centerY - y) * pull;
+          z += (centerZ - z) * pull;
+          vx *= 0.86;
+          vy *= 0.86;
+          vz *= 0.86;
+        }
+      } else if (cubeBounds) {
+        // Clamp to the actual cube volume (local space), with a small margin
+        // so smoke fills the faces without crossing them.
+        const m = 0.94;
+        if (x - cubeBounds.cx > cubeBounds.hx * m) { x = cubeBounds.cx + cubeBounds.hx * m; vx = Math.min(vx, 0); }
+        else if (cubeBounds.cx - x > cubeBounds.hx * m) { x = cubeBounds.cx - cubeBounds.hx * m; vx = Math.max(vx, 0); }
+        if (y - cubeBounds.cy > cubeBounds.hy * m) { y = cubeBounds.cy + cubeBounds.hy * m; vy = Math.min(vy, 0); }
+        else if (cubeBounds.cy - y > cubeBounds.hy * m) { y = cubeBounds.cy - cubeBounds.hy * m; vy = Math.max(vy, 0); }
+        if (z - cubeBounds.cz > cubeBounds.hz * m) { z = cubeBounds.cz + cubeBounds.hz * m; vz = Math.min(vz, 0); }
+        else if (cubeBounds.cz - z > cubeBounds.hz * m) { z = cubeBounds.cz - cubeBounds.hz * m; vz = Math.max(vz, 0); }
+      } else {
+        const limX = radius * 1.9;
+        const limY = radius * 1.75;
+        const limZ = radius * 1.25;
+        if (x - centerX > limX) { x = centerX + limX; vx = Math.min(vx, 0); }
+        else if (centerX - x > limX) { x = centerX - limX; vx = Math.max(vx, 0); }
+        if (y - centerY > limY) { y = centerY + limY; vy = Math.min(vy, 0); }
+        else if (centerY - y > limY) { y = centerY - limY; vy = Math.max(vy, 0); }
+        if (z - centerZ > limZ) { z = centerZ + limZ; vz = Math.min(vz, 0); }
+        else if (centerZ - z > limZ) { z = centerZ - limZ; vz = Math.max(vz, 0); }
       }
 
       this.positions[o] = x;

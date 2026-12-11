@@ -20,12 +20,12 @@ test('next and previous wrap around the complete object sequence', () => {
   assert.equal(nextObjectId('swan', -1), 'dragon');
 });
 
-test('a full dissolve → cloud → materialize → settle arc lasts 0.7–1.2 s', () => {
+test('a full dissolve → cloud → materialize → settle arc lasts 0.9–1.3 s (reference-measured)', () => {
   const total = SETTINGS.disintegrateDuration
     + SETTINGS.energyFlowDuration
     + SETTINGS.materializeDuration
     + SETTINGS.settleDuration;
-  assert.ok(total >= 0.7 && total <= 1.2, `transition arc = ${total.toFixed(2)} s`);
+  assert.ok(total >= 0.9 && total <= 1.3, `transition arc = ${total.toFixed(2)} s`);
 });
 
 test('per-model size profiles are fixed multiples of hand length', () => {
