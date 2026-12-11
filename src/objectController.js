@@ -626,13 +626,15 @@ export class ObjectController {
         // Erosion alone revealed the model's own white backfaces through every
         // hole, so the silhouette looked untouched. Fading the mesh in step
         // with the erosion front lets the surface genuinely give way to the
-        // particle cloud.
-        item.opacity = Math.max(0, 1 - progress * 1.2);
-        // Erosion starts on the first frame and is roughly half done by the
-        // first third. A smoothstep ramp left the form visually intact until
-        // 50% progress, which read as a no-op; the reference starts shedding
-        // surface immediately.
-        dissolveAmount = -0.2 + Math.pow(progress, 0.5) * 1.6;
+        // particle cloud, but the fade lags the first third so thin features
+        // (the swan's neck) are still held together while the body opens up.
+        item.opacity = Math.max(0, 1 - Math.pow(progress, 1.5) * 1.1);
+        // Erosion starts on the first frame and is about half done by 35%.
+        // A smoothstep ramp left the form intact until 50% (read as a no-op);
+        // a square-root ramp erased the neck before the body and made 35%
+        // look further along than 70%. A near-linear curve keeps the two
+        // states in order.
+        dissolveAmount = -0.2 + Math.pow(progress, 0.9) * 1.6;
         shimmer = 1 - THREE.MathUtils.smoothstep(progress, 0, 0.24);
         this._partialDissolve = dissolveAmount;
       } else if (
@@ -649,10 +651,11 @@ export class ObjectController {
       } else if (isSelected && phase === TRANSITION_PHASES.MATERIALIZING) {
         // Reverse erosion follows the converging particles; opacity only
         // completes the last few percent once the surface has resolved.
-        dissolveAmount = 1.25 - Math.pow(progress, 0.55) * 1.5;
-        // The incoming surface must be visible before the particle cloud has
-        // fully resolved; otherwise the mid-transition frame is a white blob.
-        item.opacity = THREE.MathUtils.smoothstep(progress, 0.05, 0.72);
+        // Resolve the surface early: at 35% the erosion is nearly gone and the
+        // mesh is half opaque, so the head reads as a solid form rather than a
+        // hollow shell with particles bursting out of it.
+        dissolveAmount = 1.25 - Math.pow(progress, 0.35) * 1.5;
+        item.opacity = THREE.MathUtils.smoothstep(progress, 0.02, 0.6);
         shimmer = (1 - THREE.MathUtils.smoothstep(progress, 0, 0.3)) * 0.35;
         dissolveColor = this.items.get(this.transitionTargetId ?? this.selectedId)?.definition.aura ?? dissolveColor;
       } else if (isSelected && phase === TRANSITION_PHASES.SETTLING) {

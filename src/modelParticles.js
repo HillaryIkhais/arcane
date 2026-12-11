@@ -881,12 +881,21 @@ export class ParticleTransitionController {
         // Compact cloud: particles crawl outward instead of spraying, so the
         // dissolve reads as a dense, wispy puff that stays in the space.
         speedLimit = radius * 0.65;
-        const tint = eased * 0.12;
-        r = r * (1 - tint) + accent.r * tint;
-        g = g * (1 - tint) + accent.g * tint;
-        b = b * (1 - tint) + accent.b * tint;
+        // Lift the released particles toward a neutral warm white. Their
+        // albedo carries the model's own shading, so thin dark features (the
+        // swan's neck) dissolved into near-black specks against the black
+        // backdrop and the head looked detached. The lift keeps the silhouette
+        // continuous without tinting it.
+        const tint = 0.34 + eased * 0.12;
+        const warm = 0.97;
+        r = r * (1 - tint) + Math.max(accent.r, warm) * tint;
+        g = g * (1 - tint) + Math.max(accent.g, warm * 0.96) * tint;
+        b = b * (1 - tint) + Math.max(accent.b, warm * 0.9) * tint;
         alpha = release * (0.45 + 0.28 * ((seed * 0.318) % 1));
-        sizeScale = 0.85 + release * 0.24;
+        // Slightly larger stamps keep thin anatomy connected: the swan's
+        // neck has few samples, so small stamps left a black gap between the
+        // head cluster and the body.
+        sizeScale = 1.05 + release * 0.3;
       } else if (mode === 'flow' || mode === 'hold') {
         // Keep the cloud's own silhouette. A fixed orbit radius pulled every
         // particle onto a small sphere and turned the swan into a featureless
