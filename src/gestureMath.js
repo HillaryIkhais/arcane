@@ -69,7 +69,7 @@ export function palmCenter(landmarks) {
  * a flat screen-space test, while the straightness/spread scores keep the
  * classification cheap enough to run on every inference result.
  */
-export function analyzeHand(landmarks) {
+export function analyzeHand(landmarks, frame = {}) {
   if (!Array.isArray(landmarks) || landmarks.length < 21) {
     throw new TypeError('A hand requires at least 21 MediaPipe landmarks.');
   }
@@ -84,11 +84,22 @@ export function analyzeHand(landmarks) {
   const palmWidth = Math.max(distance3D(indexMcp, pinkyMcp), 0.001);
   const pinchDistance = distance3D(thumbTip, indexTip);
   const pinchRatio = pinchDistance / palmWidth;
-  // Projected 2D ratio: what "fingertips meet" looks like to the camera.
-  // MediaPipe z is a noisy relative depth, so a visually firm pinch often
-  // keeps a 3D ratio of 0.25-0.35 and never reaches tight 3D thresholds.
-  const palmWidth2D = Math.max(distance2D(indexMcp, pinkyMcp), 0.001);
-  const pinchRatio2D = distance2D(thumbTip, indexTip) / palmWidth2D;
+  // Aspect-corrected projected ratio in actual pixels: MediaPipe x is
+  // normalized by frame width and y by frame height, so measuring raw
+  // normalized distance distorts the ratio by the aspect factor. Use the
+  // real video dimensions (never CSS/window size).
+  const frameW = Math.max(frame.width ?? 640, 1);
+  const frameH = Math.max(frame.height ?? 480, 1);
+  const distPx = (a, b) => Math.hypot((a.x - b.x) * frameW, (a.y - b.y) * frameH);
+  const pinchDistancePx = distPx(thumbTip, indexTip);
+  let palmWidthPx = distPx(indexMcp, pinkyMcp);
+  // Edge-on hand guard: if the MCP span collapses (foreshortening), fall
+  // back to palm length (wrist -> middle MCP, ~2.2x width) scaled to an
+  // equivalent width so the ratio cannot explode.
+  if (palmWidthPx < frameW * 0.035) {
+    palmWidthPx = Math.max(distPx(wrist, landmarks[HAND_LANDMARKS.MIDDLE_MCP]) * 0.45, 1);
+  }
+  const pinchRatio2D = pinchDistancePx / Math.max(palmWidthPx, 1);
 
   const fingerScores = FINGER_CHAINS.map(([mcpIndex, pipIndex, tipIndex]) => {
     const wristToPip = distance3D(wrist, landmarks[pipIndex]);
@@ -127,6 +138,8 @@ export function analyzeHand(landmarks) {
   return {
     pinchRatio,
     pinchRatio2D,
+    pinchDistancePx,
+    palmWidthPx,
     pinchDistance,
     palmWidth,
     pinchPoint: midpoint2D(thumbTip, indexTip),

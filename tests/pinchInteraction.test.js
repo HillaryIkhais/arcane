@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GestureInterpreter } from '../src/gestures.js';
+import { analyzeHand } from '../src/gestureMath.js';
 import { SETTINGS } from '../src/config.js';
 
 // Palm width in the fixture below is |indexMcp(5) - pinkyMcp(17)| ≈ 0.240,
@@ -30,6 +31,11 @@ function frame(interpreter, ratio, timestampMs) {
   return interpreter.process({
     landmarks: [handAtRatio(ratio)],
     handedness: [[{ categoryName: 'Left', score: 0.99 }]],
+    // Square frame: pixel ratio then equals the fixture's normalized ratio,
+    // keeping the detector tests readable. Aspect behaviour is tested
+    // separately below with a real 16:9 frame.
+    imageWidth: 640,
+    imageHeight: 640,
     frameTimestampMs: timestampMs,
     inferenceCompletedAtMs: timestampMs,
   }, timestampMs);
@@ -169,4 +175,29 @@ test('secondary fist still produces a materialize control event while primary ho
   }
   assert.deepEqual(events, ['materialize']);
   assert.equal(snapshot.primary?.id === snapshot.controlId, false);
+});
+
+test('pinch ratio is aspect-corrected to actual pixels (16:9 is not square)', () => {
+  // Fixture gap is purely vertical (0.05 normalized) over a mostly
+  // horizontal palm span (0.24 normalized).
+  const landmarks = handAtRatio(0.05 / PALM);
+  const wide = analyzeHand(landmarks, { width: 1920, height: 1080 });
+  const square = analyzeHand(landmarks, { width: 640, height: 640 });
+  // Vertical gap at 1080p: 0.05 * 1080 = 54px exactly.
+  assert.ok(Math.abs(wide.pinchDistancePx - 54) < 1, `wide dist=${wide.pinchDistancePx}`);
+  assert.ok(wide.palmWidthPx > 400, `wide palm=${wide.palmWidthPx}`);
+  // The naive normalized ratio (0.05/0.242) differs from the pixel ratio on
+  // a non-square frame - aspect correction must produce the pixel one.
+  assert.ok(Math.abs(wide.pinchRatio2D - 54 / wide.palmWidthPx) < 0.001);
+  assert.ok(Math.abs(wide.pinchRatio2D - square.pinchRatio2D) > 0.03,
+    `wide=${wide.pinchRatio2D} square=${square.pinchRatio2D}`);
+});
+
+test('edge-on palm falls back to palm length instead of exploding the ratio', () => {
+  const landmarks = handAtRatio(0.3);
+  // Collapse the MCP span (edge-on hand): pinky MCP onto index MCP.
+  landmarks[17] = { ...landmarks[5] };
+  const metrics = analyzeHand(landmarks, { width: 1920, height: 1080 });
+  assert.ok(metrics.palmWidthPx > 100, `fallback palm=${metrics.palmWidthPx}`);
+  assert.ok(metrics.pinchRatio2D < 2, `ratio=${metrics.pinchRatio2D}`);
 });

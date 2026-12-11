@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import {
   PARTICLE_SHAPES,
   TRANSITION_FRAGMENT_SHADER,
-  TRANSITION_VERTEX_SHADER,
   createParticleAtlas,
 } from './effects.js';
 
@@ -506,13 +505,176 @@ function layerForIndex(index) {
 }
 
 /**
- * One deterministic particle pool with three visual families. Micro and
- * signature motes are additive; medium surface fragments use normal alpha
- * blending so they read as pieces of the original material, not glow dust.
+ * GPU particle field: one deterministic pool of tiny grains. All motion is
+ * analytic in the vertex shader (uniforms only); the CPU never integrates
+ * per-particle state per frame. The same pool/IDs persist source->target.
  */
+/**
+ * GPU particle field (replaces the former per-frame CPU simulation).
+ *
+ * One THREE.Points pool of tiny grains with fully static attributes:
+ * source surface position/normal/colour, target surface position/colour
+ * (same particle IDs throughout - the field that dissolves out of one
+ * model is the field that assembles the next), plus per-particle seeds,
+ * release/reveal ranks, scatter rank, height rank and extremity.
+ *
+ * The vertex shader derives position/colour/alpha/size analytically from
+ * a handful of uniforms (mode, progress, time, pinch, cube bounds). The
+ * CPU update is O(1): it only writes uniforms. Attribute uploads happen
+ * once per setSource/setTarget call, never per frame.
+ */
+export const GPU_FIELD_VERTEX_SHADER = `
+  attribute vec3 aNormal;
+  attribute vec3 aColor;
+  attribute vec3 aTargetPos;
+  attribute vec3 aTargetColor;
+  attribute vec3 aDiffuse;
+  attribute float aSeed;
+  attribute float aRelease;
+  attribute float aReveal;
+  attribute float aScatter;
+  attribute float aSize;
+  attribute float aKind;
+  attribute float aExtremity;
+  attribute float aYNorm;
+  uniform float uTime;
+  uniform float uProgress;
+  uniform float uMode;
+  uniform float uPinch;
+  uniform float uPixelRatio;
+  uniform float uRadius;
+  uniform float uLift;
+  uniform float uCurl;
+  uniform vec3 uCenter;
+  uniform vec3 uCubeCenter;
+  uniform vec3 uCubeHalf;
+  uniform vec3 uAccent;
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vShape;
+  varying float vSpin;
+  float cubicEase(float t) {
+    t = clamp(t, 0.0, 1.0);
+    return t < 0.5 ? 4.0 * t * t * t : 1.0 - pow(-2.0 * t + 2.0, 3.0) / 2.0;
+  }
+  void main() {
+    float prog = clamp(uProgress, 0.0, 1.0);
+    float dissolve = uMode < 1.5
+      ? clamp(prog * (uPinch > 0.5 ? 1.25 : 1.15), 0.0, 1.0)
+      : 1.0;
+    float rank = uPinch > 0.5 ? aScatter : aRelease;
+    float release = uMode < 1.5
+      ? smoothstep(rank * 0.9, rank * 0.9 + 0.1, dissolve)
+      : 1.0;
+    // Expanded, diffused cloud position (the dissolved end-state).
+    float growAmt = uPinch > 0.5 ? 0.25 : 0.28;
+    float spreadAmt = uPinch > 0.5 ? 0.3 : 0.3;
+    vec3 growPos = position * (1.0 + growAmt * dissolve)
+      + aDiffuse * (dissolve * uRadius * spreadAmt);
+    float wobAmp = release * (0.012 + 0.05 * dissolve) * (0.35 + uCurl * 5.0);
+    vec3 wobble = vec3(
+      sin(uTime * 0.9 + aSeed * 7.0 + position.y * 4.3),
+      cos(uTime * 0.8 + aSeed * 5.0 + position.z * 3.7),
+      sin(uTime * 0.7 + aSeed * 3.0 + position.x * 4.1)) * wobAmp;
+    vec3 cloudPos = mix(position, growPos, release)
+      + aNormal * (release * uLift * 1.3) + wobble;
+    vec3 pos = cloudPos;
+    vec3 col = aColor;
+    float alpha = 1.0;
+    float sizeMul = 1.0;
+    float hash01 = fract(aSeed * 0.318);
+    if (uMode < 1.5) {
+      if (uPinch > 0.5) {
+        float t = 0.10 + dissolve * 0.12;
+        vec3 tgt = max(uAccent, vec3(0.97, 0.931, 0.873));
+        col = mix(aColor, tgt, t);
+        alpha = release * (0.45 + 0.28 * hash01);
+        alpha *= 0.8 * min(1.0, 0.30 / (0.10 + dissolve));
+        alpha *= 1.0 + aYNorm * 0.9;
+        sizeMul = (1.05 + release * 0.3) * 0.45;
+        if (release <= 0.001) alpha = 0.0;
+      } else {
+        col = mix(aColor, uAccent, dissolve * 0.05);
+        alpha = release * (0.45 + 0.28 * hash01);
+        alpha *= 0.12 * (1.0 - 0.55 * dissolve);
+        alpha *= 1.0 + aYNorm * 0.9;
+        if (aKind > 1.5) alpha *= 0.35;
+        sizeMul = (2.4 + dissolve * 1.8) * (aKind > 1.5 ? 0.25 : 1.0);
+        if (release <= 0.001) alpha *= 0.06;
+      }
+      float extFade = smoothstep(0.3, 0.9, dissolve);
+      alpha *= 1.0 - aExtremity * extFade * 0.97;
+      sizeMul *= 1.0 - aExtremity * 0.65;
+    } else if (uMode < 3.5) {
+      float pulse = sin(uTime * 2.4 + aSeed) * 0.5 + 0.5;
+      col = mix(aColor, uAccent, uPinch > 0.5 ? 0.04 : 0.12 + pulse * 0.06);
+      alpha = 0.5 + pulse * 0.1;
+      sizeMul = 1.0 + pulse * 0.1;
+      if (uPinch > 0.5) {
+        alpha *= 0.5;
+        sizeMul *= 0.58;
+        alpha *= 1.0 + aYNorm * 0.9;
+        // Saturation lift: low-alpha particles over a bright room must keep
+        // the object's colours readable (flowers pink/green).
+        float lumP = dot(col, vec3(0.299, 0.587, 0.114));
+        col = clamp(mix(vec3(lumP), col, 1.8) * 2.2, 0.0, 1.0);
+        pos = mix(pos, uCenter, 0.18);
+      } else {
+        alpha *= aKind > 1.5 ? 0.04 : 0.08;
+        sizeMul *= aKind > 1.5 ? 0.9 : 3.8;
+        alpha *= 1.0 + aYNorm * 0.9;
+      }
+      alpha *= 1.0 - aExtremity * 0.9;
+      sizeMul *= 1.0 - aExtremity * 0.65;
+    } else if (uMode < 4.5) {
+      float e = cubicEase(prog);
+      float conv = smoothstep(0.02, 0.6, e);
+      float delay = (1.0 - aReveal) * 0.3;
+      float rev = smoothstep(delay, delay + 0.32, conv);
+      pos = mix(cloudPos, aTargetPos, rev);
+      float targetMix = smoothstep(0.08, 0.86, conv);
+      vec3 carryCol = aColor * 0.78 + uAccent * 0.22;
+      col = aTargetColor * targetMix + carryCol * (1.0 - targetMix);
+      alpha = 0.05 + rev * 0.4;
+      sizeMul = 0.8 - conv * 0.18;
+    } else {
+      float e = cubicEase(prog);
+      pos = aTargetPos;
+      col = aTargetColor;
+      alpha = 1.0 - e;
+      sizeMul = 0.9 - e * 0.3;
+    }
+    if (uMode > 1.5 && uMode < 3.5 && uPinch < 0.5) {
+      // Flow/hold: pull the cloud off the clamp faces toward the volume
+      // centre so the resting cloud is a volume, not a plastered square.
+      pos = mix(pos, uCenter, 0.3);
+    }
+    if (uMode > 0.5) {
+      pos = clamp(pos, uCubeCenter - uCubeHalf * 0.94, uCubeCenter + uCubeHalf * 0.94);
+    }
+    vColor = col;
+    vAlpha = clamp(alpha, 0.0, 1.0);
+    vShape = aKind < 0.5 ? 0.0 : (aKind < 1.5 ? 11.0 : 7.0);
+    vSpin = aSeed + uTime * (uMode > 1.5 && uMode < 3.5 ? 0.6 : 0.15);
+    vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+    float px = aSize * sizeMul * uPixelRatio * (520.0 / max(-mvPosition.z, 0.15));
+    gl_PointSize = uMode < 0.5 ? 0.0 : clamp(px, 1.0, 64.0);
+    gl_Position = projectionMatrix * mvPosition;
+  }
+`;
+
+const GPU_MODE = Object.freeze({
+  idle: 0,
+  disintegrate: 1,
+  flow: 2,
+  hold: 3,
+  materialize: 4,
+  settle: 5,
+});
+
 export class ParticleTransitionController {
-  constructor({ particleCount = 20000, personality = 'swan', atlasTexture = null, pixelRatio = 1 } = {}) {
-    this.count = Math.max(3000, Math.min(24000, Math.floor(particleCount)));
+  constructor({ particleCount = 32000, personality = 'swan', atlasTexture = null, pixelRatio = 1 } = {}) {
+    this.count = Math.max(3000, Math.min(48000, Math.floor(particleCount)));
     this.personality = 'swan';
     this.random = createRandom(0x51ade);
     this.dynamics = PARTICLE_DYNAMICS.swan;
@@ -525,195 +687,165 @@ export class ParticleTransitionController {
     this.elapsed = 0;
 
     const count = this.count;
-    this.sourcePositions = new Float32Array(count * 3);
-    this.sourceNormals = new Float32Array(count * 3);
-    this.sourceColors = new Float32Array(count * 3);
-    this.sourceThresholds = new Float32Array(count);
-    this.targetPositions = new Float32Array(count * 3);
-    this.targetNormals = new Float32Array(count * 3);
-    this.targetColors = new Float32Array(count * 3);
-    this.positions = new Float32Array(count * 3);
-    this.colors = new Float32Array(count * 3);
-    this.velocities = new Float32Array(count * 3);
-    this.seeds = new Float32Array(count);
-    this.scatterRanks = new Float32Array(count);
-    this.sourceYNorm = new Float32Array(count).fill(0.5);
+    const rand = createRandom(0x51ade);
+    this.aSourcePos = new Float32Array(count * 3);
+    this.aNormal = new Float32Array(count * 3);
+    this.aColor = new Float32Array(count * 3);
+    this.aTargetPos = new Float32Array(count * 3);
+    this.aTargetColor = new Float32Array(count * 3);
+    this.aDiffuse = new Float32Array(count * 3);
+    this.aSeed = new Float32Array(count);
+    this.aScatter = new Float32Array(count);
+    this.aRelease = new Float32Array(count);
+    this.aReveal = new Float32Array(count);
+    this.aSize = new Float32Array(count);
+    this.aKind = new Float32Array(count);
+    this.aExtremity = new Float32Array(count);
+    this.aYNorm = new Float32Array(count).fill(0.5);
     this.thresholdRanks = new Float32Array(count);
-    this.diffuseDirs = new Float32Array(count * 3);
-    this.baseSizes = new Float32Array(count);
-    this.sizes = new Float32Array(count);
-    this.alphas = new Float32Array(count);
-    this.spins = new Float32Array(count);
-    this.revealRank = new Float32Array(count);
-    this.layerOf = new Uint8Array(count);
-
-    const layerCounts = [0, 0, 0];
-    for (let i = 0; i < count; i += 1) this.layerOf[i] = layerForIndex(i), layerCounts[layerForIndex(i)] += 1;
-    this.layers = LAYER_DEFS.map((definition, index) => {
-      const layerCount = layerCounts[index];
-      const indices = new Uint32Array(layerCount);
-      let cursor = 0;
-      for (let i = 0; i < count; i += 1) {
-        if (layerForIndex(i) === index) indices[cursor++] = i;
-      }
-      return {
-        ...definition,
-        count: layerCount,
-        indices,
-        positions: new Float32Array(layerCount * 3),
-        colors: new Float32Array(layerCount * 3),
-        sizes: new Float32Array(layerCount),
-        alphas: new Float32Array(layerCount),
-        spins: new Float32Array(layerCount),
-        shapes: new Float32Array(layerCount),
-        drawCount: layerCount,
-      };
-    });
+    this.revealRank = this.aReveal;
 
     for (let i = 0; i < count; i += 1) {
-      const randomValue = this.random();
-      this.seeds[i] = randomValue * Math.PI * 2;
-      // Uniform scatter rank in [0,1), independent of position: pinch
-      // separation releases this fraction of fragments evenly over the
-      // whole silhouette instead of in noise-field patches.
-      const hash = Math.sin(randomValue * 127.1 + 311.7) * 43758.5453;
-      this.scatterRanks[i] = hash - Math.floor(hash);
-      // Seeded diffusion direction: smoke spreads from the silhouette in
-      // every direction, so dense extremities (beak, feet, wing tips)
-      // blur into the cloud instead of surviving as rigid scaled clumps.
-      const theta = randomValue * Math.PI * 2;
-      const phi = Math.acos(2 * ((randomValue * 997.3) % 1) - 1);
+      const r0 = rand();
+      const r1 = rand();
+      const r2 = rand();
+      this.aSeed[i] = r0 * Math.PI * 2;
+      const hash = Math.sin(r0 * 127.1 + 311.7) * 43758.5453;
+      this.aScatter[i] = hash - Math.floor(hash);
+      // ~88% tiny motes, ~9% sparks, ~3% filaments.
+      const kindRoll = r1;
+      const kind = kindRoll < 0.88 ? 0 : kindRoll < 0.97 ? 1 : 2;
+      this.aKind[i] = kind;
+      this.aSize[i] = kind === 0 ? 0.028 + r2 * 0.017 : kind === 1 ? 0.05 + r2 * 0.02 : 0.07 + r2 * 0.03;
+      // Seeded diffusion direction (uniform sphere).
+      const theta = r0 * Math.PI * 2;
+      const phi = Math.acos(2 * r2 - 1);
       const sinPhi = Math.sin(phi);
-      this.diffuseDirs[i * 3] = sinPhi * Math.cos(theta);
-      this.diffuseDirs[i * 3 + 1] = Math.cos(phi);
-      this.diffuseDirs[i * 3 + 2] = sinPhi * Math.sin(theta);
-      const layer = this.layerOf[i];
-      // World-unit stamp radii. The reference dissolve is soft, visible
-      // pieces of the form's own surface, not dust: at 5 world units of depth
-      // a 0.05 stamp covers ~8 px, and the three families grade from micro
-      // grain to signature fragments.
-      const base = layer === 0 ? 0.02 : layer === 1 ? 0.05 : 0.09;
-      const range = layer === 0 ? 0.02 : layer === 1 ? 0.045 : 0.06;
-      this.baseSizes[i] = base + randomValue * range;
+      this.aDiffuse[i * 3] = sinPhi * Math.cos(theta);
+      this.aDiffuse[i * 3 + 1] = Math.cos(phi);
+      this.aDiffuse[i * 3 + 2] = sinPhi * Math.sin(theta);
     }
 
     this.atlasTexture = atlasTexture ?? createParticleAtlas();
     this.ownsAtlas = !atlasTexture;
-    this.points = new THREE.Group();
-    this.points.name = 'arcane-transition-particles';
 
-    for (const layer of this.layers) {
-      const geometry = new THREE.BufferGeometry();
-      const makeAttribute = (array, itemSize) => {
-        const attribute = new THREE.BufferAttribute(array, itemSize);
-        attribute.setUsage(THREE.DynamicDrawUsage);
-        return attribute;
-      };
-      geometry.setAttribute('position', makeAttribute(layer.positions, 3));
-      geometry.setAttribute('aColor', makeAttribute(layer.colors, 3));
-      geometry.setAttribute('aSize', makeAttribute(layer.sizes, 1));
-      geometry.setAttribute('aAlpha', makeAttribute(layer.alphas, 1));
-      geometry.setAttribute('aShape', makeAttribute(layer.shapes, 1));
-      geometry.setAttribute('aSpin', makeAttribute(layer.spins, 1));
-      geometry.setDrawRange(0, layer.count);
-      const material = new THREE.ShaderMaterial({
-        uniforms: {
-          uAtlas: { value: this.atlasTexture },
-          uOpacity: { value: 0 },
-          uGlow: { value: layer.glow },
-          uPixelRatio: { value: pixelRatio },
-        },
-        vertexShader: TRANSITION_VERTEX_SHADER,
-        fragmentShader: TRANSITION_FRAGMENT_SHADER,
-        transparent: true,
-        depthWrite: false,
-        depthTest: true,
-        blending: layer.blending,
-      });
-      const points = new THREE.Points(geometry, material);
-      points.name = `arcane-transition-${layer.name}`;
-      points.frustumCulled = false;
-      points.visible = false;
-      points.renderOrder = layer.index === 1 ? 3 : 4;
-      layer.geometry = geometry;
-      layer.material = material;
-      layer.points = points;
-      this.points.add(points);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(this.aSourcePos, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('aNormal', new THREE.BufferAttribute(this.aNormal, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('aColor', new THREE.BufferAttribute(this.aColor, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('aTargetPos', new THREE.BufferAttribute(this.aTargetPos, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('aTargetColor', new THREE.BufferAttribute(this.aTargetColor, 3).setUsage(THREE.DynamicDrawUsage));
+    geometry.setAttribute('aDiffuse', new THREE.BufferAttribute(this.aDiffuse, 3));
+    for (const [name, array] of [
+      ['aSeed', this.aSeed], ['aRelease', this.aRelease], ['aReveal', this.aReveal],
+      ['aScatter', this.aScatter], ['aSize', this.aSize], ['aKind', this.aKind],
+      ['aExtremity', this.aExtremity], ['aYNorm', this.aYNorm],
+    ]) {
+      geometry.setAttribute(name, new THREE.BufferAttribute(array, 1).setUsage(THREE.DynamicDrawUsage));
     }
+    geometry.setDrawRange(0, count);
+    this.geometry = geometry;
+
+    this.material = new THREE.ShaderMaterial({
+      uniforms: {
+        uAtlas: { value: this.atlasTexture },
+        uOpacity: { value: 0 },
+        uGlow: { value: 0.9 },
+        uPixelRatio: { value: pixelRatio },
+        uTime: { value: 0 },
+        uProgress: { value: 0 },
+        uMode: { value: 0 },
+        uPinch: { value: 0 },
+        uRadius: { value: 1 },
+        uLift: { value: this.dynamics.lift },
+        uCurl: { value: this.dynamics.curl },
+        uCenter: { value: new THREE.Vector3() },
+        uCubeCenter: { value: new THREE.Vector3() },
+        uCubeHalf: { value: new THREE.Vector3(1, 1, 1) },
+        uAccent: { value: this.accent.clone() },
+      },
+      vertexShader: GPU_FIELD_VERTEX_SHADER,
+      fragmentShader: TRANSITION_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.NormalBlending,
+    });
+
+    this.points = new THREE.Points(geometry, this.material);
+    this.points.name = 'arcane-gpu-particle-field';
+    this.points.frustumCulled = false;
     this.points.visible = false;
+    this.points.renderOrder = 3;
+    this.layers = [];
     this.setPersonality(personality);
   }
 
   setPixelRatio(ratio) {
-    for (const layer of this.layers) layer.material.uniforms.uPixelRatio.value = ratio;
+    this.material.uniforms.uPixelRatio.value = ratio;
   }
 
   setDensity(factor) {
     const next = Number.isFinite(factor) ? Math.max(0.2, Math.min(1, factor)) : 1;
     this.density = next;
-    let drawn = 0;
-    for (const layer of this.layers) {
-      layer.drawCount = Math.max(1, Math.round(layer.count * next));
-      layer.geometry.setDrawRange(0, layer.drawCount);
-      drawn += layer.drawCount;
-    }
-    return drawn;
+    this.geometry.setDrawRange(0, Math.max(1, Math.round(this.count * next)));
+    return Math.round(this.count * next);
   }
 
   setPersonality(personality) {
-    const resolved = LAYER_SHAPES[personality] ? personality : 'swan';
-    if (this.shapesInitialized && resolved === this.personality) return;
+    const resolved = PARTICLE_DYNAMICS[personality] ? personality : 'swan';
     this.personality = resolved;
     this.dynamics = PARTICLE_DYNAMICS[resolved];
     this.accent.setHex(PARTICLE_PALETTES[resolved][0]);
-    const shapes = LAYER_SHAPES[resolved];
-    for (const layer of this.layers) {
-      const palette = shapes[layer.name];
-      for (let local = 0; local < layer.count; local += 1) {
-        const global = layer.indices[local];
-        layer.shapes[local] = palette[Math.floor(this.seeds[global] * 1.618) % palette.length];
-      }
-      layer.geometry.attributes.aShape.needsUpdate = true;
-    }
-    this.shapesInitialized = true;
+    this.material.uniforms.uAccent.value.copy(this.accent);
+    this.material.uniforms.uLift.value = this.dynamics.lift;
+    this.material.uniforms.uCurl.value = this.dynamics.curl;
   }
 
   setSource(samples) {
     if (!samples?.positions?.length) return false;
     const count = Math.min(this.count, samples.count ?? Math.floor(samples.positions.length / 3));
-    this.sourcePositions.set(samples.positions.subarray(0, count * 3));
-    if (samples.normals) {
-      this.sourceNormals.set(samples.normals.subarray(0, count * 3));
-    } else {
-      this.sourceNormals.fill(0, 0, count * 3);
-      for (let i = 0; i < count; i += 1) this.sourceNormals[i * 3 + 1] = 1;
+    this.aSourcePos.set(samples.positions.subarray(0, count * 3));
+    if (samples.normals) this.aNormal.set(samples.normals.subarray(0, count * 3));
+    else {
+      this.aNormal.fill(0, 0, count * 3);
+      for (let i = 0; i < count; i += 1) this.aNormal[i * 3 + 1] = 1;
     }
-    if (samples.colors) this.sourceColors.set(samples.colors.subarray(0, count * 3));
-    else this.sourceColors.fill(1, 0, count * 3);
-    if (samples.thresholds) this.sourceThresholds.set(samples.thresholds.subarray(0, count));
-    else this.sourceThresholds.fill(0.5);
+    if (samples.colors) this.aColor.set(samples.colors.subarray(0, count * 3));
+    else this.aColor.fill(1, 0, count * 3);
+    if (samples.thresholds) this.aRelease.set(samples.thresholds.subarray(0, count));
+    else this.aRelease.fill(0.5);
     this.radius = Math.max(samples.radius ?? 1, 0.2);
-    // Normalized source height (0=lowest sample, 1=highest): bottom
-    // fragments (feet/base) are rank-based extremities even when their
-    // radial distance is unremarkable.
+    this.material.uniforms.uRadius.value = this.radius;
+
+    // Height ranks + percentile release ranks + extremity (computed once
+    // per source assignment, never per frame).
     let minY = Infinity;
     let maxY = -Infinity;
     for (let i = 0; i < count; i += 1) {
-      const y = this.sourcePositions[i * 3 + 1];
+      const y = this.aSourcePos[i * 3 + 1];
       if (y < minY) minY = y;
       if (y > maxY) maxY = y;
     }
     const spanY = Math.max(maxY - minY, 0.001);
     for (let i = 0; i < count; i += 1) {
-      this.sourceYNorm[i] = (this.sourcePositions[i * 3 + 1] - minY) / spanY;
+      this.aYNorm[i] = (this.aSourcePos[i * 3 + 1] - minY) / spanY;
     }
-    // Threshold percentile ranks: releasing by rank spreads the dissolve
-    // uniformly over the whole progress range (no mid-progress cliff from
-    // the concentrated 0.3-0.6 threshold band).
     const orderByThreshold = Array.from({ length: count }, (_, i) => i)
-      .sort((a, b) => this.sourceThresholds[a] - this.sourceThresholds[b]);
+      .sort((a, b) => this.aRelease[a] - this.aRelease[b]);
     for (let rank = 0; rank < count; rank += 1) {
       this.thresholdRanks[orderByThreshold[rank]] = count > 1 ? rank / (count - 1) : 0;
+    }
+    this.aRelease.set(this.thresholdRanks.subarray(0, count));
+    for (let i = 0; i < count; i += 1) {
+      const o = i * 3;
+      const dist = Math.hypot(this.aSourcePos[o], this.aSourcePos[o + 1], this.aSourcePos[o + 2]) / this.radius;
+      const radial = smoothstep(0.55, 0.95, dist);
+      const lowY = smoothstep(0.75, 0.95, 1 - this.aYNorm[i]);
+      this.aExtremity[i] = Math.max(radial, lowY);
+    }
+    for (const name of ['position', 'aNormal', 'aColor', 'aRelease', 'aExtremity', 'aYNorm']) {
+      this.geometry.getAttribute(name).needsUpdate = true;
     }
     this.hasSource = true;
     return true;
@@ -722,56 +854,40 @@ export class ParticleTransitionController {
   setTarget(samples) {
     if (!samples?.positions?.length) return false;
     const count = Math.min(this.count, samples.count ?? Math.floor(samples.positions.length / 3));
-    this.targetPositions.set(samples.positions.subarray(0, count * 3));
-    if (samples.normals) this.targetNormals.set(samples.normals.subarray(0, count * 3));
-    else this.targetNormals.fill(0);
-    if (samples.colors) this.targetColors.set(samples.colors.subarray(0, count * 3));
-    else this.targetColors.fill(1, 0, count * 3);
+    this.aTargetPos.set(samples.positions.subarray(0, count * 3));
+    if (samples.colors) this.aTargetColor.set(samples.colors.subarray(0, count * 3));
+    else this.aTargetColor.fill(1, 0, count * 3);
     let maxRadius = 0.001;
     for (let i = 0; i < count; i += 1) {
       const o = i * 3;
-      maxRadius = Math.max(
-        maxRadius,
-        Math.hypot(this.targetPositions[o], this.targetPositions[o + 1], this.targetPositions[o + 2]),
-      );
+      maxRadius = Math.max(maxRadius, Math.hypot(
+        this.aTargetPos[o], this.aTargetPos[o + 1], this.aTargetPos[o + 2],
+      ));
     }
     for (let i = 0; i < count; i += 1) {
       const o = i * 3;
-      const distance = Math.hypot(this.targetPositions[o], this.targetPositions[o + 1], this.targetPositions[o + 2]);
-      // Outer-shell samples resolve first; interior detail follows.
-      this.revealRank[i] = Math.min(1, distance / maxRadius);
+      const distance = Math.hypot(this.aTargetPos[o], this.aTargetPos[o + 1], this.aTargetPos[o + 2]);
+      this.aReveal[i] = Math.min(1, distance / maxRadius);
+    }
+    for (const name of ['aTargetPos', 'aTargetColor', 'aReveal']) {
+      this.geometry.getAttribute(name).needsUpdate = true;
     }
     return true;
   }
 
   setVisible(visible) {
     this.points.visible = visible;
-    for (const layer of this.layers) layer.points.visible = visible;
   }
 
   beginDisintegrate() {
     if (!this.hasSource) return false;
     this.mode = 'disintegrate';
-    this.elapsed = 0;
     this.setVisible(true);
-    this.positions.set(this.sourcePositions);
-    this.colors.set(this.sourceColors);
-    this.alphas.fill(0);
-    this.sizes.set(this.baseSizes);
-    this.spins.fill(0);
-    for (let i = 0; i < this.count; i += 1) {
-      const o = i * 3;
-      this.velocities[o] = this.sourceNormals[o] * 0.01;
-      this.velocities[o + 1] = this.sourceNormals[o + 1] * 0.01;
-      this.velocities[o + 2] = this.sourceNormals[o + 2] * 0.01;
-    }
-    this.flush();
     return true;
   }
 
   beginFlow() {
     this.mode = 'flow';
-    this.elapsed = 0;
     this.setVisible(true);
     return true;
   }
@@ -784,397 +900,78 @@ export class ParticleTransitionController {
 
   beginMaterialize() {
     this.mode = 'materialize';
-    this.elapsed = 0;
     this.setVisible(true);
     return true;
   }
 
   beginSettle() {
     this.mode = 'settle';
-    this.elapsed = 0;
     this.setVisible(true);
     return true;
   }
 
-  flush() {
-    for (const layer of this.layers) {
-      for (let local = 0; local < layer.count; local += 1) {
-        const global = layer.indices[local];
-        const o = global * 3;
-        const p = local * 3;
-        layer.positions[p] = this.positions[o];
-        layer.positions[p + 1] = this.positions[o + 1];
-        layer.positions[p + 2] = this.positions[o + 2];
-        layer.colors[p] = this.colors[o];
-        layer.colors[p + 1] = this.colors[o + 1];
-        layer.colors[p + 2] = this.colors[o + 2];
-        layer.sizes[local] = this.sizes[global];
-        layer.alphas[local] = this.alphas[global];
-        layer.spins[local] = this.spins[global];
-      }
-      const attributes = layer.geometry.attributes;
-      attributes.position.needsUpdate = true;
-      attributes.aColor.needsUpdate = true;
-      attributes.aSize.needsUpdate = true;
-      attributes.aAlpha.needsUpdate = true;
-      attributes.aSpin.needsUpdate = true;
-    }
-  }
-
+  /**
+   * Per-frame update writes uniforms only - O(1) CPU work regardless of
+   * particle count. All motion is analytic in the vertex shader.
+   */
   update(mode, progress, elapsed, delta = 1 / 60, anchorLocal = null, cubeBounds = null) {
     if (!this.points.visible || !this.hasSource) return;
     this.mode = mode;
     this.elapsed = elapsed;
-    const dt = Number.isFinite(delta) ? Math.max(0, Math.min(delta, 0.05)) : 0;
-    const clamped = clamp01(progress);
-    const dynamics = this.dynamics;
-    const radius = this.radius;
-    // Pinch dissolve drives progress from finger separation, so map it more
-    // directly onto the release field: the first separation visibly sheds
-    // the low-threshold regions instead of waiting for mid-smoothstep.
-    // Non-pinch dissolve maps progress near-linearly onto the threshold
-    // field (whose mass sits at 0.3-0.6): a smoothstep(0,0.8) front-loads
-    // that whole band into a mid-progress cliff.
-    const dissolve = mode === 'disintegrate'
-      ? clamp01(clamped * (this.hideUnreleased ? 1.25 : 1.15))
-      : smoothstep(0, 0.8, clamped);
-    const eased = mode === 'disintegrate'
-      ? dissolve
-      : clamped < 0.5
-        ? 4 * clamped ** 3
-        : 1 - (-2 * clamped + 2) ** 3 / 2;
-
-    const center = scratchVector.set(0, 0, 0);
+    const u = this.material.uniforms;
+    u.uMode.value = GPU_MODE[mode] ?? 0;
+    u.uProgress.value = clamp01(progress);
+    u.uTime.value = elapsed;
+    u.uPinch.value = this.hideUnreleased ? 1 : 0;
+    u.uRadius.value = this.radius;
     if (anchorLocal) {
-      center.set(anchorLocal.x, anchorLocal.y, anchorLocal.z).multiplyScalar(0.22);
-      if (center.length() > radius * 0.55) center.setLength(radius * 0.55);
+      u.uCenter.value.copy(anchorLocal).multiplyScalar(0.22);
+      const len = u.uCenter.value.length();
+      const maxLen = this.radius * 0.55;
+      if (len > maxLen) u.uCenter.value.setLength(maxLen);
     }
-    const axis = scratchVectorC.set(...dynamics.axis).normalize();
-    const centerX = center.x;
-    const centerY = center.y;
-    const centerZ = center.z;
-    const axisX = axis.x;
-    const axisY = axis.y;
-    const axisZ = axis.z;
-    const accent = this.accent;
-
-    for (let i = 0; i < this.count; i += 1) {
-      const o = i * 3;
-      const seed = this.seeds[i];
-      const layer = this.layerOf[i];
-      const sx = this.sourcePositions[o];
-      const sy = this.sourcePositions[o + 1];
-      const sz = this.sourcePositions[o + 2];
-      const nx = this.sourceNormals[o];
-      const ny = this.sourceNormals[o + 1];
-      const nz = this.sourceNormals[o + 2];
-      const threshold = this.hideUnreleased ? this.scatterRanks[i] : this.thresholdRanks[i];
-      let x = this.positions[o];
-      let y = this.positions[o + 1];
-      let z = this.positions[o + 2];
-      let vx = this.velocities[o];
-      let vy = this.velocities[o + 1];
-      let vz = this.velocities[o + 2];
-      let r = this.sourceColors[o];
-      let g = this.sourceColors[o + 1];
-      let b = this.sourceColors[o + 2];
-      let alpha = 1;
-      let sizeScale = 1;
-
-      const release = mode === 'disintegrate'
-        ? smoothstep(threshold * 0.9, threshold * 0.9 + 0.1, dissolve)
-        : 1;
-      if (release <= 0.001) {
-        const shimmer = Math.sin(elapsed * 7 + seed) * 0.5 + 0.5;
-        this.positions[o] = sx + nx * shimmer * 0.0025;
-        this.positions[o + 1] = sy + ny * shimmer * 0.0025;
-        this.positions[o + 2] = sz + nz * shimmer * 0.0025;
-        this.velocities[o] *= 0.8;
-        this.velocities[o + 1] *= 0.8;
-        this.velocities[o + 2] *= 0.8;
-        this.colors[o] = r;
-        this.colors[o + 1] = g;
-        this.colors[o + 2] = b;
-        // Pinch dissolve: unreleased fragments stay invisible until their
-        // turn, so separation reads as sparse emergence from the surface
-        // rather than a complete particle copy of the hidden mesh.
-        this.alphas[i] = this.hideUnreleased ? 0 : 0.035 + shimmer * 0.045;
-        this.sizes[i] = this.baseSizes[i] * 0.6;
-        this.spins[i] += dt * 0.2;
-        continue;
-      }
-
-      const dx = x - centerX;
-      const dy = y - centerY;
-      const dz = z - centerZ;
-      const tx = axisY * dz - axisZ * dy;
-      const ty = axisZ * dx - axisX * dz;
-      const tz = axisX * dy - axisY * dx;
-      const tangentLength = Math.max(0.001, Math.hypot(tx, ty, tz));
-      const curlX = Math.sin(y * 4.3 + seed * 1.7 + elapsed * 0.6);
-      const curlY = Math.cos(z * 3.7 - seed + elapsed * 0.5);
-      const curlZ = Math.sin(x * 4.1 + seed * 0.8 - elapsed * 0.45);
-
-      let ax = 0;
-      let ay = 0;
-      let az = 0;
-      let damping = dynamics.damp;
-      let speedLimit = radius * 1.4;
-
-      if (mode === 'disintegrate') {
-        const lift = dynamics.lift * (1 - eased * 0.55) * (0.55 + ((seed * 0.159) % 1))
-          * (this.hideUnreleased ? 1.0 : 1.15);
-        ax = nx * lift + (tx / tangentLength) * dynamics.swirl * 0.12 + curlX * dynamics.curl * release;
-        ay = ny * lift + (ty / tangentLength) * dynamics.swirl * 0.12 + curlY * dynamics.curl * release;
-        az = nz * lift + (tz / tangentLength) * dynamics.swirl * 0.12 + curlZ * dynamics.curl * release;
-        if (this.personality === 'swan') ay += 0.05;
-        if (this.personality === 'dragon') ay += 0.09;
-        if (this.personality === 'flowers') ay -= 0.025;
-        damping = 1.9;
-        // Reference dissolve: the form blooms into soft coloured smoke that
-        // expands to fill the cube (non-pinch). Pinch fragments stay compact
-        // and surface-hugging so separation reads as shedding.
-        speedLimit = radius * (this.hideUnreleased ? 0.65 : 1.8);
-        if (!this.hideUnreleased) {
-          // Spring toward the scaled-up silhouette: the cloud volumerically
-          // expands from the form's own shape (uniform density, fragments
-          // stay in anatomical relationship) instead of accelerating to the
-          // cube faces and plastering against them.
-          const grow = 1 + 0.85 * eased;
-          const spring = 3.2 * eased;
-          const spread = eased * radius * 0.55;
-          ax += (sx * grow + this.diffuseDirs[o] * spread - x) * spring;
-          ay += (sy * grow + this.diffuseDirs[o + 1] * spread - y) * spring;
-          az += (sz * grow + this.diffuseDirs[o + 2] * spread - z) * spring;
-        }
-        // Lift the released particles toward a neutral warm white. Their
-        // albedo carries the model's own shading, so thin dark features (the
-        // swan's neck) dissolved into near-black specks against the black
-        // backdrop and the head looked detached. The lift keeps the silhouette
-        // continuous without tinting it.
-        // Smoke keeps the object's own saturated colours (reference: red
-        // dragon -> red smoke, blue butterfly -> blue smoke): non-pinch
-        // particles tint toward the object's accent only, never white.
-        // The pinch path lifts toward warm white for neck legibility.
-        if (this.hideUnreleased) {
-          const tint = 0.34 + eased * 0.12;
-          const warm = 0.97;
-          r = r * (1 - tint) + Math.max(accent.r, warm) * tint;
-          g = g * (1 - tint) + Math.max(accent.g, warm * 0.96) * tint;
-          b = b * (1 - tint) + Math.max(accent.b, warm * 0.9) * tint;
-        } else {
-          const tint = eased * 0.05;
-          r = r * (1 - tint) + accent.r * tint;
-          g = g * (1 - tint) + accent.g * tint;
-          b = b * (1 - tint) + accent.b * tint;
-        }
-        alpha = release * (0.45 + 0.28 * ((seed * 0.318) % 1));
-        // Pinch emergence reads sparse: overlapping stamps at full alpha
-        // saturate into a solid core even when most fragments are unreleased.
-        // Smaller stamps break the core up, and alpha fades as separation
-        // completes so later frames disperse instead of intensifying.
-        if (this.hideUnreleased) alpha *= 0.8 * Math.min(1, 0.30 / (0.10 + eased));
-        // Slightly larger stamps keep thin anatomy connected: the swan's
-        // neck has few samples, so small stamps left a black gap between the
-        // head cluster and the body.
-        // Smoke puffs grow as they expand; pinch fragments stay small.
-        // Smoke: large soft stamps at low alpha accumulate into translucent
-        // puffs (aSize ~0.07 world is only ~10px on screen - far too small
-        // to read as smoke, however many there are). Signature sparks stay
-        // comparatively small so they read as embers inside the cloud.
-        sizeScale = this.hideUnreleased
-          ? (1.05 + release * 0.3) * 0.45
-          : (2.4 + eased * 1.8) * (layer === 2 ? 0.25 : 1);
-        if (!this.hideUnreleased) {
-          alpha *= 0.16 * (1 - 0.55 * eased);
-          // Higher fragments (neck/head) carry identity longest: boost them
-          // so the strand remains traceable after the mesh has faded.
-          alpha *= 1 + this.sourceYNorm[i] * 0.9;
-          // Extremity fragments (beak, feet, wing tips) fade into the cloud
-          // instead of surviving as hard chips at the cube corners.
-          const extremity = Math.max(
-            smoothstep(0.55, 0.95, Math.hypot(sx, sy, sz) / radius),
-            smoothstep(0.75, 0.95, 1 - this.sourceYNorm[i]),
-          );
-          alpha *= 1 - extremity * smoothstep(0.3, 0.9, eased) * 0.97;
-          sizeScale *= 1 - extremity * 0.65;
-          // Signature sparks must dissolve INTO the smoke, not persist as
-          // hard detached chunks (beak/feet/wing tips).
-          if (layer === 2) alpha *= 0.35;
-        }
-      } else if (mode === 'flow' || mode === 'hold') {
-        // Keep the cloud's own silhouette. A fixed orbit radius pulled every
-        // particle onto a small sphere and turned the swan into a featureless
-        // cotton ball between dissolve and materialize; the reference cloud
-        // holds the form it came from. Only a restrained tangential drift and
-        // curl act here, with the outer clamp below keeping it cohesive.
-        ax = (tx / tangentLength) * dynamics.swirl * 0.22 + curlX * dynamics.curl * 0.32;
-        ay = (ty / tangentLength) * dynamics.swirl * 0.18 + curlY * dynamics.curl * 0.3;
-        az = (tz / tangentLength) * dynamics.swirl * 0.22 + curlZ * dynamics.curl * 0.34;
-        damping = 2.4;
-        speedLimit = radius * 0.32;
-        const pulse = Math.sin(elapsed * 2.4 + seed) * 0.5 + 0.5;
-        const tint = 0.12 + pulse * 0.06;
-        r = r * (1 - tint) + accent.r * tint;
-        g = g * (1 - tint) + accent.g * tint;
-        b = b * (1 - tint) + accent.b * tint;
-        alpha = 0.5 + pulse * 0.1;
-        sizeScale = 1 + pulse * 0.1;
-        if (!this.hideUnreleased) {
-          alpha *= layer === 2 ? 0.04 : 0.10;
-          alpha *= 1 + this.sourceYNorm[i] * 0.9;
-          sizeScale *= layer === 2 ? 0.9 : 3.8;
-          const extremityFlow = Math.max(
-            smoothstep(0.55, 0.95, Math.hypot(sx, sy, sz) / radius),
-            smoothstep(0.75, 0.95, 1 - this.sourceYNorm[i]),
-          );
-          alpha *= 1 - extremityFlow * 0.9;
-          sizeScale *= 1 - extremityFlow * 0.65;
-        }
-        // Pinch lifecycle continues into the cloud: same reduced stamps and
-        // dimming, so completion does not pop back to full brightness/size.
-        if (this.hideUnreleased) {
-          alpha *= 0.22;
-          sizeScale *= 0.58;
-        }
-      } else {
-        const txPos = this.targetPositions[o];
-        const tyPos = this.targetPositions[o + 1];
-        const tzPos = this.targetPositions[o + 2];
-        const converge = mode === 'materialize'
-          ? smoothstep(0.02, 0.6, eased)
-          : 1;
-        const attraction = mode === 'materialize' ? 6.5 + converge * 8 : 12;
-        const swirlStrength = dynamics.swirl * (1 - converge) * 0.45;
-        ax = (txPos - x) * attraction + (tx / tangentLength) * swirlStrength + curlX * dynamics.curl * (1 - converge);
-        ay = (tyPos - y) * attraction + (ty / tangentLength) * swirlStrength + curlY * dynamics.curl * (1 - converge);
-        az = (tzPos - z) * attraction + (tz / tangentLength) * swirlStrength + curlZ * dynamics.curl * (1 - converge);
-        damping = mode === 'materialize' ? 1.8 + converge * 4 : 8;
-        speedLimit = radius * (1.6 - converge * 0.8);
-        const targetMix = mode === 'materialize' ? smoothstep(0.08, 0.86, converge) : 1;
-        const carry = 1 - targetMix;
-        r = this.targetColors[o] * targetMix + (r * 0.78 + accent.r * 0.22) * carry;
-        g = this.targetColors[o + 1] * targetMix + (g * 0.78 + accent.g * 0.22) * carry;
-        b = this.targetColors[o + 2] * targetMix + (b * 0.78 + accent.b * 0.22) * carry;
-        const delay = (1 - this.revealRank[i]) * 0.3;
-        const reveal = smoothstep(delay, delay + 0.32, converge);
-        // Faint while the particles are still in transit, then resolve into
-        // the incoming surface. A high early alpha read as a solid cotton
-        // ball instead of a form assembling.
-        alpha = mode === 'materialize'
-          ? 0.05 + reveal * 0.4
-          : 1 - eased;
-        // Smaller stamps while assembling keep the incoming surface readable
-        // instead of burying it under a white particle mass.
-        sizeScale = mode === 'materialize' ? 0.8 - converge * 0.18 : 0.9 - eased * 0.3;
-      }
-
-      if (dt > 0) {
-        vx = (vx + ax * dt) * Math.exp(-damping * dt);
-        vy = (vy + ay * dt) * Math.exp(-damping * dt);
-        vz = (vz + az * dt) * Math.exp(-damping * dt);
-        const speed = Math.hypot(vx, vy, vz);
-        if (speed > speedLimit) {
-          const scale = speedLimit / speed;
-          vx *= scale;
-          vy *= scale;
-          vz *= scale;
-        }
-        x += vx * dt;
-        y += vy * dt;
-        z += vz * dt;
-      }
-
-      // Keep the living field inside the interaction volume. Pinch fragments
-      // stay on a tight sphere around the former form; smoke fills the cube
-      // volume, so it is clamped per-axis to cube-like proportions instead
-      // (a sphere generous enough to fill the faces spills at the corners).
-      if (this.hideUnreleased) {
-        const fromCenter = Math.hypot(x - centerX, y - centerY, z - centerZ);
-        const limit = radius * 0.95;
-        if (fromCenter > limit) {
-          const pull = (fromCenter - limit) / fromCenter;
-          x += (centerX - x) * pull;
-          y += (centerY - y) * pull;
-          z += (centerZ - z) * pull;
-          vx *= 0.86;
-          vy *= 0.86;
-          vz *= 0.86;
-        }
-      } else if (cubeBounds) {
-        // Clamp to the actual cube volume (local space), with a small margin
-        // so smoke fills the faces without crossing them.
-        const m = 0.94;
-        if (x - cubeBounds.cx > cubeBounds.hx * m) { x = cubeBounds.cx + cubeBounds.hx * m; vx = Math.min(vx, 0); }
-        else if (cubeBounds.cx - x > cubeBounds.hx * m) { x = cubeBounds.cx - cubeBounds.hx * m; vx = Math.max(vx, 0); }
-        if (y - cubeBounds.cy > cubeBounds.hy * m) { y = cubeBounds.cy + cubeBounds.hy * m; vy = Math.min(vy, 0); }
-        else if (cubeBounds.cy - y > cubeBounds.hy * m) { y = cubeBounds.cy - cubeBounds.hy * m; vy = Math.max(vy, 0); }
-        if (z - cubeBounds.cz > cubeBounds.hz * m) { z = cubeBounds.cz + cubeBounds.hz * m; vz = Math.min(vz, 0); }
-        else if (cubeBounds.cz - z > cubeBounds.hz * m) { z = cubeBounds.cz - cubeBounds.hz * m; vz = Math.max(vz, 0); }
-      } else {
-        const limX = radius * 1.9;
-        const limY = radius * 1.75;
-        const limZ = radius * 1.25;
-        if (x - centerX > limX) { x = centerX + limX; vx = Math.min(vx, 0); }
-        else if (centerX - x > limX) { x = centerX - limX; vx = Math.max(vx, 0); }
-        if (y - centerY > limY) { y = centerY + limY; vy = Math.min(vy, 0); }
-        else if (centerY - y > limY) { y = centerY - limY; vy = Math.max(vy, 0); }
-        if (z - centerZ > limZ) { z = centerZ + limZ; vz = Math.min(vz, 0); }
-        else if (centerZ - z > limZ) { z = centerZ - limZ; vz = Math.max(vz, 0); }
-      }
-
-      this.positions[o] = x;
-      this.positions[o + 1] = y;
-      this.positions[o + 2] = z;
-      this.velocities[o] = vx;
-      this.velocities[o + 1] = vy;
-      this.velocities[o + 2] = vz;
-      this.colors[o] = r;
-      this.colors[o + 1] = g;
-      this.colors[o + 2] = b;
-      this.alphas[i] = clamp01(alpha);
-      this.sizes[i] = this.baseSizes[i] * sizeScale;
-      if (layer !== 0) this.spins[i] += dt * (0.5 + ((seed * 0.137) % 1) * 1.4) * (mode === 'flow' ? 1.8 : 1);
+    if (cubeBounds) {
+      u.uCubeCenter.value.set(cubeBounds.cx, cubeBounds.cy, cubeBounds.cz);
+      u.uCubeHalf.value.set(cubeBounds.hx, cubeBounds.hy, cubeBounds.hz);
     }
-
-    for (const layer of this.layers) {
-      layer.material.uniforms.uOpacity.value =
-        mode === 'settle' ? Math.max(0, 1 - eased * 1.1) : layer.opacity;
+    if (mode === 'settle') {
+      const e = clamp01(progress);
+      u.uOpacity.value = Math.max(0, 1 - e * 1.1);
+    } else {
+      u.uOpacity.value = 1;
     }
-    this.flush();
   }
 
   finish() {
     this.mode = 'idle';
     this.hideUnreleased = false;
     this.setVisible(false);
-    for (const layer of this.layers) layer.material.uniforms.uOpacity.value = 0;
+    this.material.uniforms.uOpacity.value = 0;
+    this.material.uniforms.uMode.value = 0;
     this.hasSource = false;
   }
 
   getStats() {
+    const drawn = this.geometry.drawRange.count;
     return {
       capacity: this.count,
-      drawn: this.layers.reduce((sum, layer) => sum + layer.drawCount, 0),
+      drawn,
       density: this.density,
-      layers: this.layers.map((layer) => ({
-        name: layer.name,
-        capacity: layer.count,
-        drawn: layer.drawCount,
-        blending: layer.blending === THREE.AdditiveBlending ? 'additive' : 'normal',
-      })),
+      layers: [{
+        name: 'gpu-field',
+        capacity: this.count,
+        drawn,
+        blending: 'normal',
+      }],
       personality: this.personality,
       mode: this.mode,
     };
   }
 
   dispose() {
-    for (const layer of this.layers) {
-      layer.geometry.dispose();
-      layer.material.dispose();
-      layer.points.removeFromParent();
-    }
-    if (this.ownsAtlas) this.atlasTexture.dispose();
+    this.geometry.dispose();
+    this.material.dispose();
     this.points.removeFromParent();
+    if (this.ownsAtlas) this.atlasTexture.dispose();
   }
 }

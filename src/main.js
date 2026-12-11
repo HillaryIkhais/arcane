@@ -1094,7 +1094,75 @@ function animate(timestampMs) {
   // Diagnostics overlay (hidden unless ?diagnostics=1)
   if (app.diagnosticsVisible) {
     renderDiagnostics(timestampMs, transition);
+    drawPinchDebug();
+  } else if (pinchDebugCanvas) {
+    pinchDebugCanvas.style.display = 'none';
   }
+}
+
+let pinchDebugCanvas = null;
+let pinchDebugCtx = null;
+
+/**
+ * Pinch debug overlay (?diagnostics=1): markers on thumb tip (4) and index
+ * tip (8) over the mirrored feed, the connecting line, and the live
+ * aspect-corrected measurements. Drawn every frame (cheap 2D), while the
+ * text panel refreshes at 10 Hz.
+ */
+function drawPinchDebug() {
+  if (!pinchDebugCanvas) {
+    pinchDebugCanvas = document.createElement('canvas');
+    pinchDebugCanvas.id = 'pinch-debug-overlay';
+    pinchDebugCanvas.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:9999;';
+    pinchDebugCtx = pinchDebugCanvas.getContext('2d');
+    document.body.appendChild(pinchDebugCanvas);
+  }
+  const canvas = pinchDebugCanvas;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    canvas.style.width = `${w}px`;
+    canvas.style.height = `${h}px`;
+  }
+  canvas.style.display = 'block';
+  const ctx = pinchDebugCtx;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const primary = latestSnapshot?.primary;
+  if (!primary?.landmarks) return;
+  const thumb = primary.landmarks[4];
+  const index = primary.landmarks[8];
+  if (!thumb || !index) return;
+  const tp = normalizedToViewport(thumb, elements.video, app.mirror);
+  const ip = normalizedToViewport(index, elements.video, app.mirror);
+  const state = latestSnapshot.pinchInteractionState ?? 'ready';
+  const lineColor = state === 'pinched' ? '#ff5470' : state === 'separating' ? '#7dff6a' : '#8ffcff';
+  ctx.strokeStyle = lineColor;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(tp.x, tp.y); ctx.lineTo(ip.x, ip.y); ctx.stroke();
+  const marker = (pt, color, label) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(pt.x, pt.y, 11, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(pt.x - 16, pt.y); ctx.lineTo(pt.x + 16, pt.y);
+    ctx.moveTo(pt.x, pt.y - 16); ctx.lineTo(pt.x, pt.y + 16); ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.font = 'bold 13px ui-monospace, Menlo, monospace';
+    ctx.fillText(label, pt.x + 18, pt.y - 14);
+  };
+  marker(tp, '#22d3ee', '4 THUMB');
+  marker(ip, '#fb923c', '8 INDEX');
+  const dist = latestSnapshot.pinchDistancePx;
+  const palm = latestSnapshot.palmWidthPx;
+  const ratio = latestSnapshot.pinchRatio;
+  ctx.fillStyle = lineColor;
+  ctx.font = 'bold 14px ui-monospace, Menlo, monospace';
+  const label = `${state.toUpperCase()}  dist=${dist != null ? `${Math.round(dist)}px` : '?'} palm=${palm != null ? `${Math.round(palm)}px` : '?'} ratio=${ratio != null ? ratio.toFixed(3) : '?'} (contact<=${SETTINGS.pinchVanishContactRatio} release>=${SETTINGS.pinchVanishReleaseRatio})`;
+  ctx.fillText(label, (tp.x + ip.x) / 2 + 16, (tp.y + ip.y) / 2 - 18);
 }
 
 function renderDiagnostics(timestampMs, transition) {
@@ -1140,6 +1208,11 @@ function formatDiagnostics(transition) {
     `object     : ${controller.getSelectedId()}`,
     `phase      : ${transition.phase} (${(transition.progress * 100).toFixed(0)}%)`,
     `hands      : primary=${primary ? 'YES' : 'NO'} control=${control ? 'YES' : 'NO'} count=${app.trackingCount}`,
+    `pinch      : state=${(snapshot?.pinchInteractionState ?? 'ready').toUpperCase()} id=${snapshot?.primaryId ?? '—'}`
+      + ` dist=${snapshot?.pinchDistancePx != null ? `${Math.round(snapshot.pinchDistancePx)}px` : '—'}`
+      + ` palm=${snapshot?.palmWidthPx != null ? `${Math.round(snapshot.palmWidthPx)}px` : '—'}`
+      + ` ratio=${snapshot?.pinchRatio != null ? snapshot.pinchRatio.toFixed(3) : '—'}`
+      + ` (contact<=${SETTINGS.pinchVanishContactRatio} release>=${SETTINGS.pinchVanishReleaseRatio})`,
     `gestures   : ${flowState.gesturesLive ? 'LIVE' : 'suspended'}`,
   ];
   if (primary) {

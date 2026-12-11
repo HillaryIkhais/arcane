@@ -102,6 +102,8 @@ export class HandTracker {
       if (result) {
         // Carry the exact frame instant through the pipeline: nothing downstream
         // may quietly substitute "now" for the timestamp of the video frame.
+        result.imageWidth = video.videoWidth || 0;
+        result.imageHeight = video.videoHeight || 0;
         result.frameTimestampMs = safeTimestamp;
         result.inferenceDurationMs = this.lastInferenceMs;
         result.inferenceCompletedAtMs = performance.now();

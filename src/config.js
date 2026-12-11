@@ -61,17 +61,17 @@ export const SETTINGS = Object.freeze({
   // Signature transition timing (seconds). Gestures stay live throughout.
   // Reference-measured (frame analysis of the source video): open palm ->
   // coloured smoke ~0.5-0.75 s, fist -> next form condensed ~0.5 s, whole
-  // change ~1.1-1.25 s. Arc here: 0.50 + 0.20 + 0.42 + 0.06 = 1.18 s, with
+  // change ~1.1-1.25 s. Arc here: 0.50 + 0.08 + 0.42 + 0.06 = 1.06 s, with
   // the incoming form starting before the outgoing one is fully gone.
   disintegrateDuration: 0.5,
-  energyFlowDuration: 0.2,
+  energyFlowDuration: 0.08,
   materializeDuration: 0.42,
   settleDuration: 0.06,
   holdDuration: 0,
   bloomStrength: 0.22,
   bloomRadius: 0.25,
   bloomThreshold: 1.0,
-  particleCount: 12000,
+  particleCount: 32000,
   minObjectScale: 0.58,
   maxObjectScale: 1.72,
   defaultObjectScale: 1,

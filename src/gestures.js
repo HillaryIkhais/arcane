@@ -86,7 +86,10 @@ export class GestureInterpreter {
     const assignedIds = this.matchHandIds(rawHands);
     const hands = rawHands.map((raw, index) => {
       const id = assignedIds[index];
-      const metrics = analyzeHand(raw.landmarks);
+      const metrics = analyzeHand(raw.landmarks, {
+        width: result.imageWidth ?? result.frameWidth ?? 640,
+        height: result.imageHeight ?? result.frameHeight ?? 480,
+      });
       const previous = this.handStates.get(id) ?? this.createHandState(timestampMs);
       const classification = classifyGesture(
         metrics,
@@ -458,6 +461,8 @@ export class GestureInterpreter {
       pinchEvent,
       pinchInteractionState: this.pinchInteraction.state,
       pinchRatio: primary?.metrics?.pinchRatio2D ?? primary?.metrics?.pinchRatio ?? null,
+      pinchDistancePx: primary?.metrics?.pinchDistancePx ?? null,
+      palmWidthPx: primary?.metrics?.palmWidthPx ?? null,
       indexAngle: primary?.filteredAngle ?? null,
     };
   }
