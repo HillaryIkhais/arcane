@@ -33,22 +33,26 @@ export const SETTINGS = Object.freeze({
   // Three-stage flow: L-pose activation is confirmed in two inference frames
   // (~67 ms), the environment draws in, then the first form materializes.
   activationHoldMs: 70,
-  environmentEnterMs: 180,
-  // Deliberate primary-hand fist exit. The gesture interpreter already
-  // confirms the pose; this extra hold prevents a flex from closing the space.
-  exitHoldMs: 900,
-  exitFadeMs: 700,
+  // Reference: first visual response ~60-100 ms after the gesture, so the
+  // environment draw-in is short; the first form materializes with it.
+  environmentEnterMs: 80,
+  // Primary-hand fist exit, reference-aligned: ~130 ms confirmed hold plus a
+  // 300 ms fade (~430 ms total) instead of the old 900+700 ms, which felt
+  // unresponsive. The gesture interpreter already confirms the pose over
+  // multiple frames, so a brief hold still guards against an accidental flex.
+  exitHoldMs: 130,
+  exitFadeMs: 300,
   // Brief occlusion keeps the scene; sustained absence returns to camera idle.
   trackingGraceMs: 320,
   idleTimeoutMs: 4200,
   // Signature transition timing (seconds). Gestures stay live throughout.
-  // Dissolve 300 ms, materialize 340 ms, whole arc 780 ms — inside the
-  // reference's 500–900 ms, with the incoming form starting before the
-  // outgoing one is fully gone.
-  disintegrateDuration: 0.3,
-  energyFlowDuration: 0.1,
-  materializeDuration: 0.34,
-  settleDuration: 0.08,
+  // Dissolve 280 ms, materialize 320 ms, whole arc 700 ms — at the top of the
+  // reference's 500-700 ms complete-change band, with the incoming form
+  // starting before the outgoing one is fully gone.
+  disintegrateDuration: 0.28,
+  energyFlowDuration: 0.05,
+  materializeDuration: 0.32,
+  settleDuration: 0.05,
   holdDuration: 0,
   bloomStrength: 0.22,
   bloomRadius: 0.25,

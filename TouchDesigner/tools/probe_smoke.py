@@ -29,11 +29,12 @@ print("synth set")
 """
 
 PROBE = """
-import json, traceback
+import json, os, traceback
+PROJECT_DIR = "__PROJECT_DIR__"
 out = {}
 try:
     s = op("/ARCANE/RENDER/smoke")
-    op(s.par.pixeldat.eval()).text = open("/Users/ikhaisoshuare/Downloads/HOBBY/TouchDesigner/assets/volumes/smoke.glsl").read()
+    op(s.par.pixeldat.eval()).text = open(os.path.join(PROJECT_DIR, "assets", "volumes", "smoke.glsl")).read()
     # Pin the tuning uniforms: the live frame driver may still carry older
     # values until the next build rewrites its DAT text.
     s.par.vec0valuez = 0.50
@@ -83,7 +84,7 @@ def main(argv=None):
     time.sleep(0.5)
     call(SET_SYNTH.replace("__SECONDARY__", args.secondary))
     time.sleep(args.wait)
-    call(PROBE.replace("__TAG__", args.tag).replace("__PALETTE__", args.palette))
+    call(PROBE.replace("__TAG__", args.tag).replace("__PALETTE__", args.palette).replace("__PROJECT_DIR__", PROJECT))
     time.sleep(0.05)
     path = "/tmp/smoke_%s.json" % args.tag
     print(open(path).read() if os.path.exists(path) else "no probe output")

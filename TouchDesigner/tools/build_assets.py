@@ -35,7 +35,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(HERE)
-MODELS = "/Users/ikhaisoshuare/Downloads/HOBBY/public/models"
+MODELS = os.environ.get("ARCANE_MODELS_DIR", os.path.join(os.path.dirname(PROJECT), "public", "models"))
 ASSETS = os.path.join(PROJECT, "assets")
 
 # Must match ARCANE's live sequence (object_calibration.json + build_arcane).

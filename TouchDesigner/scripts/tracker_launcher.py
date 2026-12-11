@@ -27,7 +27,24 @@ REPO = os.path.dirname(PROJECT)                    # .../HOBBY
 PID_FILE = os.path.join(PROJECT, ".tracker.pid")
 LOG_FILE = os.path.join(PROJECT, "tracker.log")
 TRACKER = os.path.join(HERE, "hand_tracker.py")
-PYTHON = "/opt/anaconda3/bin/python3"
+def _discover_python():
+    """Tracker interpreter: $ARCANE_PYTHON, else PATH python3, else common
+    installs (Anaconda/Homebrew). Never assume one machine's layout."""
+    import shutil
+    env = os.environ.get("ARCANE_PYTHON")
+    if env and os.path.isfile(env):
+        return env
+    found = shutil.which("python3")
+    if found:
+        return found
+    for cand in ("/opt/anaconda3/bin/python3", "/opt/homebrew/bin/python3",
+                 "/usr/local/bin/python3", "/usr/bin/python3"):
+        if os.path.isfile(cand):
+            return cand
+    return "python3"
+
+
+PYTHON = _discover_python()
 SHM_NAME = "arcane_cam"
 
 

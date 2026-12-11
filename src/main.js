@@ -568,6 +568,11 @@ async function openCamera() {
     45000,
     'The camera did not respond within 45 seconds.',
   );
+  // Report the mode the device actually granted (never an assumed one).
+  const cameraInfo = getCameraInfo(app.cameraHandle, elements.video, app.mirror);
+  console.info(
+    `[ARCANE] camera granted ${cameraInfo.width}x${cameraInfo.height} @ ${cameraInfo.frameRate ?? '?'}fps (${cameraInfo.label ?? 'unnamed device'})`,
+  );
   applyCameraGeometry();
   setLoading('Loading hand tracker');
   await withTimeout(

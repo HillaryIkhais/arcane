@@ -23,12 +23,12 @@ REARM_FRAMES = 2                # pose must leave a command before it re-fires
 ENTRY_VISUAL_S = 0.20           # cube draw-in + swan form, simultaneous
 
 # --- object transformation ---------------------------------------------------
-DISSOLVE_S = 0.45               # solid -> object-derived particle cloud
-CLOUD_LINGER_S = 0.10           # cloud settles; then idles until next command
-MATERIALIZE_S = 0.42            # cloud -> recognizable -> fully formed
+DISSOLVE_S = 0.30               # solid -> object-derived particle cloud (matches object_calibration.json dissolveS)
+CLOUD_LINGER_S = 0.05           # cloud settles; then idles until next command
+MATERIALIZE_S = 0.35            # cloud -> recognizable -> fully formed (matches object_calibration.json materializeS)
 MATERIALIZE_OVERLAP_S = 0.10    # incoming form starts before cloud clears
-SETTLE_S = 0.12                 # final material/lighting settle (overlapping)
-# Perceived full object-to-object change ≈ 0.30 + 0.35 - 0.12 ≈ 0.53-0.70 s
+SETTLE_S = 0.05                 # final material/lighting settle (overlapping)
+# Perceived full object-to-object change ≈ 0.30 + 0.05 + 0.35 - overlap ≈ 0.60-0.70 s
 
 # --- session exit ------------------------------------------------------------
 EXIT_VISUAL_S = 0.35            # object + cube shrink away together, in place

@@ -375,8 +375,8 @@ def build_input(layers, project):
 
     camera = ensure_child(input_comp, videodeviceinTOP, "webcam")
     try:
-        camera.par.resolutionw = 1280
-        camera.par.resolutionh = 720
+        camera.par.resolutionw = CAMERA_W
+        camera.par.resolutionh = CAMERA_H
     except Exception:
         pass
     # Sensor exposure, not a shader lift. These are ordinary parameters, so
@@ -401,7 +401,7 @@ def build_input(layers, project):
         small.par.resolutionw = 640
         small.par.resolutionh = 360
         # The first numpyArray() after a rebuild can otherwise return the
-        # input resolution (1280x720) until the TOP has cooked once, which
+        # input resolution (CAMERA_W x CAMERA_H) until the TOP has cooked once, which
         # makes every shared-memory publish fail its size check.
         small.cook(force=True)
     except Exception as exc:
@@ -455,11 +455,11 @@ def build_input(layers, project):
     black.par.alpha = 1
     # A 256x256 fill silently dragged the whole composite chain down with it:
     # `backdrop` takes its size from this input, `cloud_over` from `backdrop`,
-    # so the dissolve was rendered at 1280 and upscaled from 256. That is what
+    # so the dissolve was rendered at CAMERA_W and upscaled from 256. That is what
     # made the smoke look blocky and washed out.
     black.par.outputresolution = "custom"
-    black.par.resolutionw = 1280
-    black.par.resolutionh = 720
+    black.par.resolutionw = CAMERA_W
+    black.par.resolutionh = CAMERA_H
     probe = ensure_typed(input_comp, fitTOP, "webcam_probe")
     probe.setInputs([camera])
     probe.par.outputresolution = "custom"
@@ -938,8 +938,8 @@ def build_render(layers, calibration):
     scrim = ensure_typed(render_comp, glslTOP, "scrim")
     scrim.par.pixeldat = shader
     scrim.par.outputresolution = "custom"
-    scrim.par.resolutionw = 1280
-    scrim.par.resolutionh = 720
+    scrim.par.resolutionw = CAMERA_W
+    scrim.par.resolutionh = CAMERA_H
 
     scrim_level = ensure_typed(render_comp, levelTOP, "scrim_level")
     scrim_level.par.opacity = 0.0
@@ -985,8 +985,8 @@ def build_render(layers, calibration):
     cloud_tint = ensure_typed(render_comp, glslTOP, "cloud_tint")
     cloud_tint.par.pixeldat = tint_shader
     cloud_tint.par.outputresolution = "custom"
-    cloud_tint.par.resolutionw = 1280
-    cloud_tint.par.resolutionh = 720
+    cloud_tint.par.resolutionw = CAMERA_W
+    cloud_tint.par.resolutionh = CAMERA_H
     cloud_tint.par.vec0name = "uTint"
     cloud_tint.par.vec0valuex = 1.0
     cloud_tint.par.vec0valuey = 1.0
@@ -1111,8 +1111,8 @@ def build_output(layers):
             window.par.opviewer = "/ARCANE/OUTPUT/final"
         except Exception:
             pass
-        window.par.winw = 1280
-        window.par.winh = 720
+        window.par.winw = CAMERA_W
+        window.par.winh = CAMERA_H
         window.par.title = "ARCANE"
         window.par.borders = 0
         window.par.alwaysontop = 0
@@ -1127,7 +1127,18 @@ def build_output(layers):
 # Network wiring — every API below was probed against TD 2025.33230 first.
 # ---------------------------------------------------------------------------
 
-MODELS_DIR = "/Users/ikhaisoshuare/Downloads/HOBBY/public/models"
+# Resolved relative to this file (TouchDesigner/scripts/ -> repo root), so the
+# project works wherever the repository is cloned. Override with ARCANE_MODELS_DIR.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(os.path.dirname(_HERE))
+MODELS_DIR = os.environ.get("ARCANE_MODELS_DIR", os.path.join(REPO_ROOT, "public", "models"))
+
+# Requested capture/output size: highest native 16:9 mode. TD requests this
+# format from the device; if the camera only supports 720p the device/driver
+# decides what is actually delivered (check the cooked webcam TOP size in TD
+# before_trusting it). The 640x360 tracker copy stays independent.
+CAMERA_W = 1920
+CAMERA_H = 1080
 MODEL_FILES = {
     "swan": "swan.glb",
     "snoopy": "snoopy.glb",

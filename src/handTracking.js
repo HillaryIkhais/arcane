@@ -14,6 +14,30 @@ export class HandTracker {
     this.lastInferenceMs = 0;
     this.lastResultTimestampMs = null;
     this.inferenceCount = 0;
+    // Inference-only downsample. The displayed webcam stays at native
+    // capture resolution (up to 1080p); MediaPipe receives a <=640px-wide
+    // copy, which is all hand landmarks need and keeps inference cheap.
+    this.inferenceCanvas = null;
+    this.inferenceContext = null;
+  }
+
+  /** Video, or a downscaled canvas copy when the capture exceeds 640px wide. */
+  inferenceSource(video) {
+    const width = video.videoWidth || 0;
+    const height = video.videoHeight || 0;
+    if (!width || !height || width <= 640 || typeof document === 'undefined') return video;
+    if (!this.inferenceCanvas) {
+      this.inferenceCanvas = document.createElement('canvas');
+      this.inferenceContext = this.inferenceCanvas.getContext('2d', { alpha: false });
+    }
+    const targetWidth = 640;
+    const targetHeight = Math.max(1, Math.round((height * targetWidth) / width));
+    if (this.inferenceCanvas.width !== targetWidth || this.inferenceCanvas.height !== targetHeight) {
+      this.inferenceCanvas.width = targetWidth;
+      this.inferenceCanvas.height = targetHeight;
+    }
+    this.inferenceContext.drawImage(video, 0, 0, targetWidth, targetHeight);
+    return this.inferenceCanvas;
   }
 
   initialize() {
@@ -72,7 +96,7 @@ export class HandTracker {
     this.inFlight = true;
     const startedAt = performance.now();
     try {
-      const result = this.landmarker.detectForVideo(video, safeTimestamp);
+      const result = this.landmarker.detectForVideo(this.inferenceSource(video), safeTimestamp);
       this.lastInferenceMs = performance.now() - startedAt;
       this.lastUsedTimestampMs = safeTimestamp;
       if (result) {

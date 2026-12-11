@@ -10,6 +10,11 @@ export class CameraError extends Error {
  * requirement, so unusual cameras and virtual devices can still be used.
  */
 const CAMERA_CONSTRAINTS = Object.freeze([
+  // Highest native 16:9 mode first (MacBook FaceTime HD supports 1080p on
+  // recent models). These are ideals, not exact: if the device tops out at
+  // 720p the browser grants its maximum and getCameraInfo reports the actual
+  // granted mode - we never claim an upscaled mode as native.
+  { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 }, facingMode: 'user' },
   { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, facingMode: 'user' },
   { width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 30 }, facingMode: 'user' },
   { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 }, facingMode: 'user' },

@@ -3,8 +3,9 @@ Reads build_arcane.py source, patches CALIBRATION_PATH, strips the
 if __name__ block, execs in TD context, then calls build(project)."""
 import os
 
-SCRIPTS_DIR = r"/Users/ikhaisoshuare/Downloads/HOBBY/TouchDesigner/scripts"
-CALIBRATION_PATH = r"/Users/ikhaisoshuare/Downloads/HOBBY/TouchDesigner/object_calibration.json"
+_HERE = os.path.dirname(os.path.abspath(__file__))
+SCRIPTS_DIR = _HERE
+CALIBRATION_PATH = os.path.join(os.path.dirname(_HERE), "object_calibration.json")
 
 # Read source
 with open(os.path.join(SCRIPTS_DIR, "build_arcane.py"), "r") as f:

@@ -226,7 +226,7 @@ export class ExperienceFlow {
       return false;
     }
     if (this.exitSince === null) this.exitSince = now;
-    if (now - this.exitSince >= (this.settings.exitHoldMs ?? 900)) {
+    if (now - this.exitSince >= (this.settings.exitHoldMs ?? 130)) {
       this.setState(FLOW_STATES.DEACTIVATING, now);
       return true;
     }
@@ -271,7 +271,7 @@ export class ExperienceFlow {
       this.setState(FLOW_STATES.ENVIRONMENT_ENTERING, now);
     } else if (
       this.state === FLOW_STATES.ENVIRONMENT_ENTERING &&
-      now - this.enteredAt >= (this.settings.environmentEnterMs ?? 180)
+      now - this.enteredAt >= (this.settings.environmentEnterMs ?? 80)
     ) {
       this.setState(FLOW_STATES.INITIAL_MATERIALIZATION, now);
     }
@@ -280,7 +280,7 @@ export class ExperienceFlow {
     // the app stuck in a half-closed spatial state.
     if (
       this.state === FLOW_STATES.DEACTIVATING &&
-      now - this.enteredAt >= (this.settings.exitFadeMs ?? 700)
+      now - this.enteredAt >= (this.settings.exitFadeMs ?? 300)
     ) {
       this.completeDeactivation(now);
       return this.state;

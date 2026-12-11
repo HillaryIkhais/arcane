@@ -9,6 +9,7 @@ A real-time, hand-tracked 3D augmented reality experience built with Three.js an
 - **Not proven here:** physical live-hand webcam validation, 30 real gesture cycles, rapid open/close stress, human visual sign-off and hardware-GPU latency/performance. See “Limits of the evidence” below.
 - **Preserved:** original models, textures, rig data, particle system, camera corrections, transparency fix, adaptive quality, cinematic rendering and application structure. No rebuild and no paid dependency.
 - **Not implemented:** production depth segmentation and per-finger foreground occlusion.
+- **Canonical implementation:** this browser app is the active build. The `TouchDesigner/` project is a separate, paused rebuild with its own renderer; it is not launched by default and does not pick up browser fixes (see `TouchDesigner/TESTING.md`). Do not test one expecting the other's behaviour.
 
 ## Requirements
 
@@ -217,7 +218,7 @@ ARCANE_URL=http://localhost:5173 python3 -u assets/work/qa/flow/capture_flow.py
 
 Final definitive-flow result in `assets/work/qa/flow/report.json`: **40/40 PASS, 0 console errors**, generated 2026-11-28T12:01:56Z, final flow `camera_idle` after deliberate exit, `rejectedTransitions: 0`. Earlier non-zero runs were caused by the QA harness polling transient states and by an over-short QA grace/fade under GPU contention; the harness now reads the app's own transition log and uses QA-only timings without changing product values. Continuous recording: `assets/work/qa/flow/video/flow_demo.webm`. The 13 required screenshots are listed in `report.json → stateCaptures`; extra curl, fully-formed, span-scale and post-exit frames are also in `assets/work/qa/flow/stages/`.
 
-The harness temporarily uses `trackingGraceMs: 30000`, `idleTimeoutMs: 60000`, `exitFadeMs: 8000` and `tracker.detect = () => null` so states and the exit fade can be observed deterministically at ~0.3 FPS software rendering. It also re-injects the same L pose during activation so the QA grace cannot expire mid-materialization. Product values remain 320 ms, 4200 ms and a 700 ms exit fade with live detection enabled.
+The harness temporarily uses `trackingGraceMs: 30000`, `idleTimeoutMs: 60000`, `exitFadeMs: 8000` and `tracker.detect = () => null` so states and the exit fade can be observed deterministically at ~0.3 FPS software rendering. It also re-injects the same L pose during activation so the QA grace cannot expire mid-materialization. Product values remain 320 ms, 4200 ms and a 300 ms exit fade (130 ms exit hold) with live detection enabled.
 
 ### Hand-relative spatial acceptance
 

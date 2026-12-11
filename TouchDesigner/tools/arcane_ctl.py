@@ -184,7 +184,7 @@ if cfg is not None:
             cfg[i, 1] = "%s"
 try:
     import sys
-    sys.path.insert(0, "/Users/ikhaisoshuare/Downloads/HOBBY/TouchDesigner/scripts")
+    sys.path.insert(0, "__SCRIPTS_DIR__")
     import tracker_launcher as tl
     tl.stop() if not %s else tl.start()
 except Exception as e:
@@ -192,6 +192,7 @@ except Exception as e:
 print("camera %s")
 """ % ("True" if on else "False", "1" if on else "0",
        "True" if on else "False", "on" if on else "off")
+    code = code.replace("__SCRIPTS_DIR__", os.path.join(PROJECT, "scripts"))
     call(code)
     print("camera", args.action)
     return 0

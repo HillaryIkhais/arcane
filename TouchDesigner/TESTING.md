@@ -1,13 +1,36 @@
 # Testing ARCANE
 
-The normal launch is one action: **open `ARCANE.toe`**. `SESSION/startup`
-opens the ARCANE window and starts the headless tracker using TouchDesigner's
-camera permission. There is no Terminal step and no green-dot preview.
+**Status: PAUSED.** The browser app at the repository root (`npm run dev`)
+is the canonical, actively developed implementation. This TouchDesigner
+project is a separate, dormant rebuild: it is not launched by default, its
+saved `ARCANE.toe` binary does not reflect recent source fixes until the
+network is rebuilt in TouchDesigner, and its particle cloud is still the
+older pre-scattered geometry rather than a per-fragment animated dissolve.
+Fixes land in the browser app first; do not test this project expecting
+browser-side changes to appear here.
+
+## Launch policy (source default: camera OFF)
+
+The builder writes `camera_on_start = 0`, so opening `ARCANE.toe` does
+**not** grab the camera and does **not** open the output window. To run it:
+
+```sh
+python3 TouchDesigner/tools/arcane_ctl.py start    # opens TD if needed
+python3 TouchDesigner/tools/arcane_ctl.py camera on
+python3 TouchDesigner/tools/arcane_ctl.py window open
+```
+
+The borderless 1920x1080 **ARCANE** window opens only once the camera is
+active. Press `Escape` while it has focus, or run
+`python3 TouchDesigner/tools/arcane_ctl.py window close`, to close just
+that window; `python3 TouchDesigner/tools/arcane_ctl.py stop` quits
+TouchDesigner. `camera off` writes `camera_on_start=0` so a later launch
+never silently grabs the camera again.
 
 ## A. Cold-start test (the real one)
 
-1. Quit TouchDesigner if it is already running, then double-click
-   `TouchDesigner/ARCANE.toe`.
+1. Run the three commands above (or open `TouchDesigner/ARCANE.toe`, then
+   `camera on` and `window open`).
 2. Wait ~5 seconds. The borderless **ARCANE** window should open.
 3. Check the tracker:
 
