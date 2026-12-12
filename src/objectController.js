@@ -97,6 +97,10 @@ export class ObjectController {
     // the cached surface samples drive the subsequent particle dissolve.
     this.pinchVanishActive = false;
     this._pinchFrozen = false;
+    // Live separation tracking for the pinch dissolve: peak ratio, when that
+    // peak last grew, and when separation started. Drives plateau/timeout
+    // completion so the freeze always releases (see setPinchDissolveProgress).
+    this._pinchSeparation = null;
   }
 
   async loadAll() {
@@ -397,8 +401,47 @@ export class ObjectController {
       // Freeze the FSM clock: from here the user's finger separation, not a
       // timer, drives dissolve progress (see setPinchDissolveProgress).
       this.transition.debugSeek(TRANSITION_PHASES.DISSOLVING, 0);
+      const now = performance.now();
+      this._pinchSeparation = {
+        startedAt: now,
+        peakRatio: this.settings.pinchVanishReleaseRatio ?? 0.33,
+        peakAt: now,
+        lastRatio: null,
+      };
     }
     return started;
+  }
+
+  /**
+   * Release the separation-driven freeze at the end of the dissolve. The FSM
+   * then advances into the energy cloud on its own update, and any queued
+   * fist is honoured. Without this the app can never leave a stalled pinch.
+   */
+  _completePinchDissolve() {
+    if (this.transition.phase !== TRANSITION_PHASES.DISSOLVING) return false;
+    this.transition.elapsed = this.transition.disintegrateDuration;
+    this.transition.frozen = false;
+    this._pinchSeparation = null;
+    return true;
+  }
+
+  /**
+   * Separation completion that does not depend on an absolute hand opening.
+   * Runs every frame (even with no hand in view, so a dropout cannot strand
+   * the freeze): finish when the opening has stopped growing for a beat, or
+   * when the separation has simply gone on long enough.
+   */
+  _updatePinchSeparation(now = performance.now()) {
+    const separation = this._pinchSeparation;
+    if (!separation || !this.pinchVanishActive) return;
+    if (this.transition.phase !== TRANSITION_PHASES.DISSOLVING || !this.transition.frozen) return;
+    const releaseRatio = this.settings.pinchVanishReleaseRatio ?? 0.33;
+    const plateauMs = this.settings.pinchSeparationPlateauMs ?? 280;
+    const maxMs = this.settings.pinchSeparationMaxMs ?? 2200;
+    const opened = (separation.lastRatio ?? 0) >= releaseRatio;
+    const plateaued = opened && now - separation.peakAt >= plateauMs;
+    const timedOut = now - separation.startedAt >= maxMs;
+    if (plateaued || timedOut) this._completePinchDissolve();
   }
 
   /**
@@ -419,11 +462,21 @@ export class ObjectController {
     // Compressed curve: first separation already sheds a visible sparse
     // fraction (no dead zone); release then grows sub-linearly so mid-
     // separation does not pop. Full separation completes.
+    const separation = this._pinchSeparation;
+    if (separation) {
+      const now = performance.now();
+      separation.lastRatio = ratio;
+      // Only a genuine further opening resets the plateau clock; landmark
+      // jitter around a held position must not postpone completion forever.
+      if (ratio > separation.peakRatio + 0.012) {
+        separation.peakRatio = ratio;
+        separation.peakAt = now;
+      }
+    }
     const dissolveTarget = 0.05 + 0.95 * Math.pow(t, 0.8);
     const progress = Math.min(1, dissolveTarget / 1.25);
     if (t >= 1) {
-      this.transition.elapsed = this.transition.disintegrateDuration;
-      this.transition.frozen = false;
+      this._completePinchDissolve();
     } else {
       this.transition.debugSeek(TRANSITION_PHASES.DISSOLVING, progress);
     }
@@ -434,6 +487,7 @@ export class ObjectController {
     this.cloud.hideUnreleased = false;
     this.pinchVanishActive = false;
     this._pinchFrozen = false;
+    this._pinchSeparation = null;
     for (const item of this.items.values()) {
       if (item.pinchVanished) {
         item.pinchVanished = false;
@@ -450,7 +504,18 @@ export class ObjectController {
    * lost and the user has to repeat it.
    */
   requestMaterialization(direction = 1, eventMeta = null) {
+    // A secondary fist must also work while the primary pinch is still HELD
+    // (contact latched, no separation yet). Otherwise the cube stays empty
+    // with no gesture left that can bring a form back.
+    if (this.pinchVanishActive && this.transition.phase === TRANSITION_PHASES.ACTIVE) {
+      if (!this.beginPinchDissolve(eventMeta)) return false;
+      this._completePinchDissolve();
+      return this.transition.requestMaterialize(direction, eventMeta);
+    }
     if (this.transition.phase === TRANSITION_PHASES.DISSOLVING) {
+      // A fist during a finger-driven pinch dissolve is an explicit "move
+      // on": release the freeze so the queued request can actually run.
+      if (this.pinchVanishActive) this._completePinchDissolve();
       return this.transition.requestMaterialize(direction, eventMeta);
     }
     return this.materializeNext(direction, eventMeta);
@@ -712,6 +777,9 @@ export class ObjectController {
   }
 
   update(delta, elapsed, wallDelta = delta) {
+    // A stalled pinch separation must release before the FSM update, so the
+    // phase can advance in this same frame.
+    this._updatePinchSeparation();
     // Transition phases are specified in wall-clock seconds, so they use the
     // same real-time step as the rotation instead of a frame-limited delta.
     this.transition.update(wallDelta);
@@ -837,7 +905,11 @@ export class ObjectController {
           phase === TRANSITION_PHASES.WAITING_FOR_NEXT ||
           phase === TRANSITION_PHASES.MATERIALIZING ||
           phase === TRANSITION_PHASES.SETTLING);
-      item.anchor.visible = transitionVisible || item.opacity > 0.002 || item.pinchVanished;
+      // A pinch-vanished anchor only stays alive for the SELECTED form (its
+      // particle cloud is a child of that anchor). A non-selected form must
+      // never linger on screen as residue of a previous interaction.
+      item.anchor.visible = transitionVisible || item.opacity > 0.002
+        || (isSelected && item.pinchVanished);
 
       if (isSelected && (this.attached || transitionVisible)) {
         const previousX = item.worldPosition.x;

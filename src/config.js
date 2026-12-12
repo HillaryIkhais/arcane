@@ -20,6 +20,17 @@ export const SETTINGS = Object.freeze({
   // user separates. Complete separation completes the dissolve.
   pinchVanishFullRatio: 0.85,
   pinchVanishConfirmFrames: 2,
+  // A real hand's maximum thumb/index opening is NOT a fixed number: one
+  // person's fully-open pinch measures ~0.8, another's ~1.1. Requiring the
+  // absolute full ratio froze the dissolve at ~76% forever on a real hand,
+  // which also blocked the queued fist (the FSM does not advance while
+  // frozen). Separation therefore ALSO completes when the opening stops
+  // growing (plateau) or after a hard time cap - it can never latch.
+  // Held off-contact (but under the release ratio) for this long still counts
+  // as separating, so a small opening can never strand a vanished form.
+  pinchVanishApartMs: 900,
+  pinchSeparationPlateauMs: 280,
+  pinchSeparationMaxMs: 2200,
   // Two confirmed inference frames at 30 FPS ≈ 67 ms. A deliberate pose
   // change can fire without waiting for a neutral frame or a long cooldown.
   gestureHoldMs: 67,

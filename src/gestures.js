@@ -34,7 +34,7 @@ export class GestureInterpreter {
     // lifecycle: ready -> pinched (contact confirmed) -> separating
     // (latched once separation begins) -> re-armed by the app only when the
     // object lifecycle completes. Timers never drive this; gestures do.
-    this.pinchInteraction = { state: 'ready', contactFrames: 0, ratio: null };
+    this.pinchInteraction = { state: 'ready', contactFrames: 0, ratio: null, apartSince: null };
     this.roleAmbiguous = false;
     this.roleSwapCandidate = null;
     this.controlMemory = {
@@ -143,7 +143,7 @@ export class GestureInterpreter {
     }
 
     const controlEventMeta = this.updateControlGesture(control, timestampMs);
-    const pinchEvent = this.updatePinchInteraction(primary);
+    const pinchEvent = this.updatePinchInteraction(primary, timestampMs);
     return this.createSnapshot(
       hands,
       primary,
@@ -332,8 +332,21 @@ export class GestureInterpreter {
   updateControlGesture(control, timestampMs) {
     const memory = this.controlMemory;
     const candidate = control?.poseCandidate ?? null;
-    const pose = candidate?.pose ?? 'neutral';
-    const confidence = candidate?.confidence ?? 0;
+    const metrics = control?.metrics ?? null;
+    // A real closed fist very often rests the thumb against the index finger.
+    // The general classifier reads thumb-tip/index-tip contact as a PINCH and
+    // forces the pose to neutral, so the materialize event was never emitted
+    // for an ordinary fist. Pinch has no meaning on the CONTROL hand: a fully
+    // curled hand there is a fist whether or not the thumb touches the index.
+    // The primary hand keeps the original pinch semantics (pinch-to-vanish).
+    const fistGeometry = Boolean(metrics)
+      && (metrics.extendedCount ?? 4) <= (this.settings.fistEnterCount ?? 1)
+      && (metrics.extensionScore ?? 1) <= (this.settings.fistExtensionScoreMax ?? 0.35);
+    const classifiedPose = candidate?.pose ?? 'neutral';
+    const pose = classifiedPose === 'fist' || fistGeometry ? 'fist' : classifiedPose;
+    const confidence = fistGeometry && classifiedPose !== 'fist'
+      ? Math.max(0, Math.min(1, 1 - (metrics?.extensionScore ?? 1)))
+      : candidate?.confidence ?? 0;
     const frames = candidate?.frames ?? 0;
 
     if (pose !== memory.lastPose) {
@@ -397,7 +410,7 @@ export class GestureInterpreter {
    * the first frame back at/above the release ratio starts separation.
    * Returns 'pinch-contact', 'pinch-separating', or null (each fires once).
    */
-  updatePinchInteraction(primary) {
+  updatePinchInteraction(primary, timestampMs = performance.now()) {
     const interaction = this.pinchInteraction;
     if (!primary?.metrics) {
       interaction.ratio = null;
@@ -428,7 +441,27 @@ export class GestureInterpreter {
     if (interaction.state === 'pinched') {
       if (ratio >= releaseRatio) {
         interaction.state = 'separating';
+        interaction.apartSince = null;
         return 'pinch-separating';
+      }
+      // Escape the dead zone between contact and release. Frame aspect and
+      // hand shape mean a small but genuine opening can sit below the release
+      // ratio indefinitely; the form would then stay vanished with no gesture
+      // left to recover it. Fingertips held measurably OFF contact for a beat
+      // are a separation too.
+      // Hysteresis comes from the dwell time, not a wide ratio gap: a real
+      // hand's "just lifted off" can read only ~0.01 above the contact ratio.
+      const offContact = ratio > contactRatio + 0.005;
+      const apartMs = this.settings.pinchVanishApartMs ?? 900;
+      if (offContact) {
+        interaction.apartSince ??= timestampMs;
+        if (timestampMs - interaction.apartSince >= apartMs) {
+          interaction.state = 'separating';
+          interaction.apartSince = null;
+          return 'pinch-separating';
+        }
+      } else {
+        interaction.apartSince = null;
       }
       return null;
     }
@@ -438,7 +471,7 @@ export class GestureInterpreter {
 
   /** Re-arm after the object lifecycle completes (called by main.js). */
   rearmPinchInteraction() {
-    this.pinchInteraction = { state: 'ready', contactFrames: 0, ratio: this.pinchInteraction.ratio };
+    this.pinchInteraction = { state: 'ready', contactFrames: 0, ratio: this.pinchInteraction.ratio, apartSince: null };
   }
 
   createSnapshot(hands, primary, control, controlEvent, trackingCount, controlEventMeta, pinchEvent = null) {

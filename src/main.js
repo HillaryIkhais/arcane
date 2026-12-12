@@ -1389,12 +1389,35 @@ window.__ARCANE__ = {
   exitExperience,
   togglePanel,
   showHint,
-  injectHands(landmarksList, timestampMs = performance.now()) {
+  /**
+   * QA: run the REAL live pipeline (activation flow, measured hand length,
+   * spatial calibration, exit handling) with injected landmarks instead of a
+   * camera. Preview mode skips all of that, which is why preview-only probes
+   * could not reproduce live-session defects.
+   */
+  beginSyntheticLive(dims = { width: 1280, height: 720 }) {
+    beginPreview();
+    app.previewMode = false;
+    app.syntheticLiveDims = dims;
+    app.calibrated = false;
+    flow.preview = false;
+    flow.reset();
+    return flow.state;
+  },
+  injectHands(landmarksList, timestampMs = performance.now(), dims = null) {
+    const frame = dims ?? app.syntheticLiveDims ?? {
+      width: elements.video?.videoWidth || 1280,
+      height: elements.video?.videoHeight || 720,
+    };
     const result = {
       landmarks: landmarksList,
       handedness: landmarksList.map((_, index) => [
         { categoryName: index === 0 ? 'Left' : 'Right', score: 0.99 },
       ]),
+      // Real frame dimensions: the pinch ratio is aspect-corrected, so a
+      // 4:3 fallback would measure a different ratio than the live camera.
+      imageWidth: frame.width,
+      imageHeight: frame.height,
       frameTimestampMs: timestampMs,
       inferenceCompletedAtMs: performance.now(),
       inferenceDurationMs: 0,
@@ -1414,6 +1437,43 @@ window.__ARCANE__ = {
       spatial.orientation.roll = orientation.roll ?? spatial.orientation.roll;
     }
     return { position: targetAnchor.toArray(), orientation: { ...spatial.orientation } };
+  },
+  /** QA/live diagnosis: exactly what is rendering, at what scale, and why. */
+  debugScene() {
+    const items = [];
+    for (const [id, item] of controller.items) {
+      items.push({
+        id,
+        opacity: +item.opacity.toFixed(3),
+        targetOpacity: item.targetOpacity,
+        anchorVisible: item.anchor.visible,
+        fadeVisible: item.fadeRoot.visible,
+        pinchVanished: Boolean(item.pinchVanished),
+        scale: +item.anchor.scale.x.toFixed(3),
+        floatScale: +item.floatRoot.scale.x.toFixed(3),
+        position: item.anchor.position.toArray().map((v) => +v.toFixed(3)),
+      });
+    }
+    const uniforms = controller.cloud.material.uniforms;
+    return {
+      phase: controller.transition.phase,
+      progress: +controller.transition.progress.toFixed(3),
+      frozen: controller.transition.frozen,
+      selectedId: controller.selectedId,
+      attached: controller.attached,
+      handLengthWorld: spatial.handLengthWorld,
+      pinchVanishActive: controller.pinchVanishActive,
+      pinchDetector: { ...gestures.pinchInteraction },
+      cloud: {
+        visible: controller.cloud.points.visible,
+        mode: controller.cloud.mode,
+        cubeCenter: uniforms.uCubeCenter.value.toArray().map((v) => +v.toFixed(3)),
+        cubeHalf: uniforms.uCubeHalf.value.toArray().map((v) => +v.toFixed(3)),
+        parent: controller.cloud.points.parent?.name ?? null,
+        worldScale: controller.cloud.points.getWorldScale(new THREE.Vector3()).toArray().map((v) => +v.toFixed(3)),
+      },
+      items,
+    };
   },
   getPerformance() {
     return {
