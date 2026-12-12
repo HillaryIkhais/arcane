@@ -567,7 +567,7 @@ export const GPU_FIELD_VERTEX_SHADER = `
       ? smoothstep(rank * 0.9, rank * 0.9 + 0.1, dissolve)
       : 1.0;
     // Expanded, diffused cloud position (the dissolved end-state).
-    float growAmt = uPinch > 0.5 ? 0.25 : 0.62;
+    float growAmt = uPinch > 0.5 ? 0.25 : 0.45;
     float spreadAmt = uPinch > 0.5 ? 0.3 : 0.5;
     vec3 growPos = position * (1.0 + growAmt * dissolve)
       + aDiffuse * (dissolve * uRadius * spreadAmt);
@@ -657,16 +657,24 @@ export const GPU_FIELD_VERTEX_SHADER = `
       float conv = smoothstep(0.0, 0.85, prog);
       float delay = (1.0 - aReveal) * 0.18;
       float rev = smoothstep(delay, delay + 0.32, conv);
-      // A per-particle fraction stays as ambient cloud volume behind the
-      // forming silhouette, so condensation does not darken into a shell
-      // with black gaps between surface grains.
-      rev *= mix(0.72, 1.0, hash01);
-      pos = mix(cloudPos, aTargetPos, rev);
+      // EVERY grain lands on the incoming surface (only a 6% stagger in
+      // arrival remains). The earlier 72% residual left a standing cloud in
+      // front of a mesh that faded in behind it - read as "the model appears
+      // separately". Now the field itself becomes the form.
+      rev *= mix(0.94, 1.0, hash01);
+      // Arced approach: grains spiral in instead of sliding linearly, so the
+      // convergence reads as thousands of individual trajectories.
+      vec3 toTarget = aTargetPos - cloudPos;
+      vec3 tangent = cross(toTarget, vec3(0.0, 1.0, 0.0));
+      float tanLen = length(tangent);
+      tangent = tanLen > 1e-4 ? tangent / tanLen : vec3(1.0, 0.0, 0.0);
+      pos = mix(cloudPos, aTargetPos, rev)
+        + tangent * (sin(rev * 3.14159) * uRadius * 0.22 * (0.4 + hash01));
       float targetMix = smoothstep(0.08, 0.86, conv);
       vec3 carryCol = aColor * 0.78 + uAccent * 0.22;
       col = clamp((aTargetColor * targetMix + carryCol * (1.0 - targetMix)) * 1.35, 0.0, 1.0);
-      alpha = 0.55 + rev * 0.45;
-      sizeMul = 1.1 - conv * 0.3;
+      alpha = 0.5 + rev * 0.5;
+      sizeMul = 1.1 - conv * 0.25;
     } else {
       float e = cubicEase(prog);
       pos = aTargetPos;
@@ -679,6 +687,18 @@ export const GPU_FIELD_VERTEX_SHADER = `
       // centre so the resting cloud is a volume, not a plastered square.
       pos = mix(pos, uCenter, 0.15);
     }
+    if (uMode > 0.5 && uMode < 4.5) {
+      // Coherent advection: a smooth divergence-free-ish flow field sampled
+      // at each grain's own position, so thousands of grains trace individual
+      // curved trajectories instead of sitting as a static point patch.
+      // Stateless and analytic - the CPU still only writes uniforms.
+      vec3 flowP = cloudPos * 2.1;
+      vec3 advect = vec3(
+        sin(flowP.y + uTime * 0.55 + aSeed * 1.3) - cos(flowP.z - uTime * 0.41),
+        sin(flowP.z + uTime * 0.47 + aSeed * 1.7) - cos(flowP.x - uTime * 0.53),
+        sin(flowP.x + uTime * 0.61 + aSeed * 2.1) - cos(flowP.y - uTime * 0.37));
+      pos += advect * (uRadius * 0.11 * release) * (uMode < 1.5 ? dissolve : 1.0);
+    }
     if (uMode > 1.5 && uMode < 3.5) {
       // Travelling waves through the field: position-dependent phase makes
       // density itself stream, so motion is traceable frame to frame
@@ -690,7 +710,18 @@ export const GPU_FIELD_VERTEX_SHADER = `
         sin(pos.x * 3.5 + uTime * 0.9 + aSeed * 2.0)) * waveAmp;
     }
     if (uMode > 0.5) {
-      pos = clamp(pos, uCubeCenter - uCubeHalf * 0.94, uCubeCenter + uCubeHalf * 0.94);
+      // ROUNDED containment. The old per-axis box clamp flattened every
+      // expanded grain onto the six cube faces, which is exactly the
+      // rectangular panel in the Dec 12 recording. Radial soft-squash into
+      // the ellipsoid inscribed in the cube keeps each grain's DIRECTION and
+      // its volumetric ordering: no flat walls, no rectangular patch, and
+      // the outgoing silhouette survives the expansion.
+      vec3 q = (pos - uCubeCenter) / max(uCubeHalf, vec3(1e-4));
+      float qd = length(q);
+      if (qd > 0.80) {
+        float nd = 0.80 + 0.16 * (1.0 - exp(-(qd - 0.80) * 1.5));
+        pos = uCubeCenter + (q * (nd / max(qd, 1e-4))) * uCubeHalf;
+      }
     }
     vColor = col;
     vAlpha = clamp(alpha, 0.0, 1.0);

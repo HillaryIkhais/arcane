@@ -368,9 +368,9 @@ export class ObjectController {
   }
 
   /**
-   * Stage A: thumb and index met. Hide the intact mesh immediately (no
-   * shrink), freeze anchor/scale, and cache the current surface samples so
-   * Stage B can release fragments from the exact former geometry.
+   * Stage A: thumb and index met. Hide the intact mesh instantly, freeze anchor,
+   * cache the current surface samples, and record the cube's starting scale
+   * so separation can grow it from that volume.
    */
   vanishForPinch() {
     if (!this.canPinchVanish()) return false;
@@ -386,6 +386,8 @@ export class ObjectController {
     this.cloud.hideUnreleased = true;
     this.pinchVanishActive = true;
     this._pinchFrozen = true;
+    // Remember the current anchor scale so separation grows from that volume.
+    this._pinchInitialScale = item.anchor.scale.clone();
     return true;
   }
 
@@ -802,8 +804,12 @@ export class ObjectController {
       if (isSelected && item.pinchVanished && phase === TRANSITION_PHASES.DISSOLVING) {
         // Pinch dissolve: the intact mesh was already hidden at contact and
         // stays hidden; only the cached-surface particles are released.
+        // As the cube grows, the particles visibly fill it.
         item.opacity = 0;
-        dissolveAmount = -0.2 + Math.pow(progress, 0.9) * 1.6;
+        // The dissolve progresses as a fraction of finger separation (0-1).
+        // At release ratio (~0.33), ~15% has released; at full (~0.85), 100%.
+        const t = this._pinchSeparation?.lastRatio ? THREE.MathUtils.clamp((this._pinchSeparation.lastRatio - 0.33) / 0.52, 0, 1) : 0;
+        dissolveAmount = -0.2 + Math.pow(t, 0.85) * 1.5;
         this._partialDissolve = dissolveAmount;
       } else if (isSelected && phase === TRANSITION_PHASES.DISSOLVING) {
         // Erosion alone revealed the model's own white backfaces through every
@@ -865,7 +871,11 @@ export class ObjectController {
           : 1.25 - Math.pow(progress, 0.45) * 1.5;
         item.opacity = this._initialReveal
           ? THREE.MathUtils.smoothstep(progress, 0.05, 0.55)
-          : THREE.MathUtils.smoothstep(progress, 0.55, 0.98);
+          // The incoming mesh is the LAST thing to resolve: the grain field
+          // has already converged onto its surface (rev ~1 by ~70%), so the
+          // form is visibly assembled by the particles rather than fading in
+          // independently behind them.
+          : THREE.MathUtils.smoothstep(progress, 0.72, 0.995);
         shimmer = (1 - THREE.MathUtils.smoothstep(progress, 0, 0.3)) * 0.35;
         dissolveColor = this.items.get(this.transitionTargetId ?? this.selectedId)?.definition.aura ?? dissolveColor;
       } else if (isSelected && phase === TRANSITION_PHASES.SETTLING) {
@@ -906,10 +916,18 @@ export class ObjectController {
           phase === TRANSITION_PHASES.MATERIALIZING ||
           phase === TRANSITION_PHASES.SETTLING);
       // A pinch-vanished anchor only stays alive for the SELECTED form (its
-      // particle cloud is a child of that anchor). A non-selected form must
-      // never linger on screen as residue of a previous interaction.
-      item.anchor.visible = transitionVisible || item.opacity > 0.002
-        || (isSelected && item.pinchVanished);
+      // particle cloud is a child of that anchor). A non-selected pinched
+      // item must NOT remain visible as residue of a previous interaction.
+      const pinchedResidueAllowed = isSelected && item.pinchVanished;
+      item.anchor.visible = transitionVisible || item.opacity > 0.002 || pinchedResidueAllowed;
+      if (!pinchedResidueAllowed && item.pinchVanished) {
+        item.anchor.visible = false;
+        item.fadeRoot.visible = false;
+      }
+      if (!isSelected && item.pinchVanished) {
+        item.opacity = 0;
+        item.targetOpacity = 0;
+      }
 
       if (isSelected && (this.attached || transitionVisible)) {
         const previousX = item.worldPosition.x;
@@ -1006,6 +1024,18 @@ export class ObjectController {
       const currentScale = item.anchor.scale.x || desiredScale;
       const nextScale = damp(currentScale, desiredScale, 8, delta);
       if (!(isSelected && this._pinchFrozen)) item.anchor.scale.setScalar(nextScale);
+
+      // During a pinch-to-vanish, the cube AND the anchor scale grow/shrink
+      // directly with the finger separation. The mesh stays hidden (opacity 0),
+      // but the wireframe and particle field volume respond to each pixel of
+      // movement between thumb tip 4 and index tip 8.
+      if (isSelected && this.pinchVanishActive && this._pinchSeparation) {
+        const startScale = this._pinchInitialScale?.x || selected?.anchor.scale.x || 1;
+        const separationProgress = Math.min(1, this._pinchSeparation.lastRatio / (this.settings.pinchVanishFullRatio ?? 0.85));
+        const scaleChange = THREE.MathUtils.lerp(0.3, 1.15, separationProgress); // shrink at first then grow
+        const pinchScale = startScale * scaleChange;
+        item.anchor.scale.setScalar(pinchScale);
+      }
 
       item.animationController.update(elapsed, delta, {
         velocity: item.velocity,

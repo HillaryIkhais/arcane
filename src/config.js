@@ -129,9 +129,9 @@ export const HAND_SCALE = Object.freeze({
   // Interaction volume, in hand lengths (reference ≈ 0.42 frame wide).
   // Slightly tighter than before so the forms fill the volume the way the
   // reference composition does, instead of floating in empty margins.
-  cuboidWidthMul: 2.0,
-  cuboidHeightMul: 1.85,
-  cuboidDepthMul: 1.35,
+  cuboidWidthMul: 2.24,
+  cuboidHeightMul: 1.98,
+  cuboidDepthMul: 1.5,
   // The box sits up-right of the thumb contact so the hand reads at its
   // lower-left edge, matching the reference composition. y = 0.42 is the
   // reference frame's thumb→box-center vertical drop (0.43 HL): it puts the
@@ -206,7 +206,7 @@ export const OBJECT_DEFINITIONS = Object.freeze([
     personality: 'swan',
     targetSize: 1.35,
     measure: 'y',
-    sizeRatio: 1.35,
+    sizeRatio: 1.62,
     spanMultiplier: 1,
     anchorNorm: Object.freeze({ x: 0.5, y: 0.2, z: 0.5 }),
     contactOffset: Object.freeze({ x: 0.7, y: 0.12, z: 0 }),
@@ -222,7 +222,7 @@ export const OBJECT_DEFINITIONS = Object.freeze([
     targetSize: 1.2,
     restricted: true,
     measure: 'y',
-    sizeRatio: 1.28,
+    sizeRatio: 1.55,
     spanMultiplier: 1.1,
     anchorNorm: Object.freeze({ x: 0.5, y: 0.05, z: 0.5 }),
     contactOffset: Object.freeze({ x: 0.7, y: 0.08, z: 0 }),
@@ -237,7 +237,7 @@ export const OBJECT_DEFINITIONS = Object.freeze([
     personality: 'flowers',
     targetSize: 1.5,
     measure: 'y',
-    sizeRatio: 1.5,
+    sizeRatio: 1.8,
     spanMultiplier: 0.9,
     anchorNorm: Object.freeze({ x: 0.5, y: 0.05, z: 0.5 }),
     contactOffset: Object.freeze({ x: 0.7, y: -0.05, z: 0 }),
@@ -252,7 +252,7 @@ export const OBJECT_DEFINITIONS = Object.freeze([
     personality: 'dragon',
     targetSize: 1.3,
     measure: 'x',
-    sizeRatio: 1.5,
+    sizeRatio: 1.8,
     spanMultiplier: 1.15,
     anchorNorm: Object.freeze({ x: 0.5, y: 0.3, z: 0.5 }),
     contactOffset: Object.freeze({ x: 0.7, y: 0.3, z: 0 }),

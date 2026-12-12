@@ -30,14 +30,14 @@ test('a full dissolve → cloud → materialize → settle arc lasts 0.9–1.3 s
 
 test('per-model size profiles are fixed multiples of hand length', () => {
   // Reference spec: every form should read at roughly the same physical size
-  // inside the volume. Snoopy used to be 0.85–1.05× and looked like a small
-  // plush floating in an empty cube next to a 1.4× swan; the lower bound is
-  // raised so the four forms stay within a narrow band.
+  // inside the volume. Raised again after the Dec 12 review ("elements occupy
+  // too little of the interaction space"): forms now fill most of a slightly
+  // larger volume, while staying inside it with room for the particle bloom.
   const ranges = {
-    swan: [1.25, 1.45],
-    snoopy: [1.15, 1.4],
-    flowers: [1.35, 1.6],
-    dragon: [1.4, 1.65],
+    swan: [1.5, 1.75],
+    snoopy: [1.45, 1.7],
+    flowers: [1.65, 1.95],
+    dragon: [1.65, 1.95],
   };
   for (const definition of OBJECT_DEFINITIONS) {
     const [min, max] = ranges[definition.id];
